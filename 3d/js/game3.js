@@ -5,7 +5,7 @@
   const EV = Sim3.EV, IT = Sim3.ITEMS;
   const $ = (id) => document.getElementById(id);
   const CSS = V.CSS;
-  Net.setup({ id: 'mouthcoin3d', proto: 6, Room: Sim3.Room });
+  Net.setup({ id: 'mouthcoin3d', proto: 7, Room: Sim3.Room });
 
   const WORDS = ['POW!', 'BONK!', 'OOF!', 'YOINK!', 'SLAP!', 'WHAM!', 'RUDE!', 'THWACK!', 'BOING!', 'EAT IT!', 'SPLAT!', 'BAM!'];
   const EVN = {
@@ -13,6 +13,9 @@
     [EV.ANVIL]: ['ANVIL SEASON', 'WATCH THE RED RINGS'], [EV.FRENZY]: ['FINAL FRENZY', 'DOUBLE RAIN. DOUBLE SUCK.'],
     [EV.FLUSH]: ['FLUSH!', 'GET AWAY FROM THE DRAIN'],
     [EV.MOUTH]: ['THE MOUTH IS HUNGRY', 'GET OFF ITS LIPS!'],
+    [EV.DISCO]: ['DISCO FEVER', 'COINS ARE WORTH DOUBLE. DANCE.'],
+    [EV.BIGHEAD]: ['BIG HEAD MODE', 'HUGE HEADS. EASIER TO HIT.'],
+    [EV.GULLS]: ['SEAGULLS!', 'THEY STEAL COINS. PUNCH THEM.'],
   };
   const ITN = {
     [IT.PENNY]: ['A PENNY', 'YOU ARE WINNING. THIS IS YOUR PRIZE.'],
@@ -204,6 +207,7 @@
     feed = []; renderFeed(); gain = 0; combo = 0; hintT = 16; lastSec = -1;
     inGame = true;
     $('menu').style.display = 'none';
+    V.setDecor(false);
     $('hud').style.display = 'block';
     $('roombtn').style.display = 'block';
     $('roombtn').textContent = 'ROOM ' + roomCode + ' (ESC)';
@@ -231,6 +235,7 @@
   function myPickup(it) {
     if (it.t === S.T_BOX) { Sfx.box(); return; }
     combo++; gain += it.v; gainT = 1.2;
+    if (combo % 3 === 0) Sfx.nom();
     V.chomp(mySlot);
     Sfx.coin(combo, it.v >= 20);
     V.burst(it.x, it.y + 0.4, it.z, it.v >= 20 ? 12 : 5, it.t === 3 ? 0x55e0ff : 0xffd23f, 4, 3, 0.4, 10);
@@ -270,6 +275,8 @@
         if (mega) Sfx.bonk(mine ? 1 : 0.5);
         V.addShake(mine ? (mega ? 1.1 : 0.6) : 0.15);
         V.burst(x, y, z, mega ? 30 : 14, 0xffffff, mega ? 9 : 6, 2, 0.4, 6);
+        V.ring(x, y, z, mega || flags & 32 ? 0xffd23f : 0xffffff, mega || flags & 32 ? 4.5 : 2.6);
+        if (flags & 32 || mega) Sfx.ooh();
         V.burst(x, y, z, 8, 0xffe14d, 5, 3, 0.45, 14);
         floatText(mega ? 'MEGA ' + WORDS[(Math.random() * WORDS.length) | 0] : WORDS[(Math.random() * WORDS.length) | 0], x, y + 1.6, z, '#fff', mega ? 44 : 32, 0.8);
         if (drop > 0) floatText('-$' + drop, x, y + 0.6, z, '#ff4d5a', 22, 1);
@@ -306,6 +313,7 @@
       case 'd': {
         const [, slot, lost, by, ring, stolen, wanted] = a;
         const was = prevLatest.get(slot);
+        if (ring && was) V.ring(was.x, Math.max(0, was.y), was.z, 0xffd23f, 4);
         if (ring && was && (wanted || isMe(by) && lost >= 60 || isMe(slot) && lost >= 60)) { V.cinematic(was.x, Math.max(-2, was.y), was.z, 1.3); letterbox(1.3); }
         if (ring && (isMe(by) || isMe(slot) || wanted)) say('ring out!');
         if (!ring && isMe(slot)) say('flushed!');
@@ -340,6 +348,20 @@
         break;
       }
       case 'x': onItem(a); break;
+      case 'gs': {
+        const [, x, y, z, v] = a;
+        Sfx.squawk(); floatText(['SQUAWK!', 'MINE!', 'YOINK!', 'CAW!'][(Math.random() * 4) | 0], x, y + 1.2, z, '#ffffff', 26, 1);
+        floatText('-$' + v, x, y + 0.4, z, '#ff4d5a', 20, 1);
+        break;
+      }
+      case 'gp': {
+        const [, by, x, y, z, v] = a;
+        Sfx.squawk(); Sfx.hit(isMe(by) ? 1 : 0.4); V.ring(x, y, z, 0xffffff, 3); V.burst(x, y, z, 18, 0xffffff, 6, 2, 0.6, 8);
+        floatText('BIRD BONKED!', x, y + 1.5, z, '#ffffff', 30, 1.2);
+        if (v > 0) floatText('+$' + v + ' DROPPED', x, y + 0.5, z, '#8dff7a', 22, 1.2);
+        if (isMe(by)) say('bird bonked!');
+        break;
+      }
       case 'sl0': Sfx.box(); Sfx.alarm(); pushFeed(nm(a[1]) + ' PULLED THE LEVER', CSS[a[1]]); break;
       case 'sl': {
         const [, by, r0, r1, r2, out] = a;
@@ -358,7 +380,7 @@
       }
       case 'c': {
         const [, who, att, x, y, z, stolen] = a;
-        Sfx.parry(); V.addShake(isMe(who) || isMe(att) ? 0.6 : 0.15);
+        Sfx.parry(); V.addShake(isMe(who) || isMe(att) ? 0.6 : 0.15); V.ring(x, y, z, 0x8fe3ff, 3.4);
         V.burst(x, y, z, 18, 0xffffff, 7, 2, 0.35, 6);
         floatText('CHOMP BLOCK!', x, y + 1.6, z, '#ffffff', 34, 1.1);
         if (stolen > 0) floatText('+$' + stolen, x, y + 0.6, z, '#8dff7a', 24, 1.1);
@@ -376,7 +398,7 @@
       case 'gx': { const p = pos3(a[1]); floatText('WRIGGLED FREE!', p[0], p[1] + 2.6, p[2], '#8dff7a', 24, 1); break; }
       case 'th': {
         const [, by, to, x, y, z, drop] = a;
-        Sfx.yeet(); floatText('YEET!', x, y + 2.2, z, '#ff7fd0', 40, 1);
+        Sfx.yeet(); floatText('YEET!', x, y + 2.2, z, '#ff7fd0', 40, 1); V.ring(x, y, z, 0xff7fd0, 3);
         if (drop > 0) floatText('-$' + drop, x, y + 1, z, '#ff4d5a', 22, 1);
         if (isMe(by) || isMe(to)) say('yeet!');
         break;
@@ -475,7 +497,13 @@
     mo = m.mo || 0; mw = m.mw || 0; if (m.sm) sm = m.sm;
     V.setLevelState({ tilt, mo, mw, sm });
     round = m.rd; phase = m.ph; timeLeft = m.tl; intro = m.it;
+    const prevEv = evId;
     evId = m.ev ? m.ev[0] : 0; evT = m.ev ? m.ev[1] : 0;
+    if (prevEv !== evId) {
+      V.setDisco(evId === EV.DISCO); V.setBigHeads(evId === EV.BIGHEAD);
+      if (evId === EV.DISCO) Sfx.setStyle(3); else if (prevEv === EV.DISCO) Sfx.setStyle(lv);
+    }
+    V.updateGulls(m.gl || []);
     frenzy = !!m.fz; flush = !!m.fl;
     const map = new Map();
     for (const a of m.p) {
@@ -732,12 +760,20 @@
   }
 
   let lastFrame = 0, freezeUntil = 0;
+  const screaming = new Set();
   function render(alpha, dt) {
     const owners = new Map();
     for (const [slot] of roster) {
       const p = latest.get(slot);
       const home = slot === mySlot && me ? S.atHome(me, mySlot, rot) : !!(p && p.fl & 8192);
-      owners.set(slot, { bank: p ? p.bank : 0, lock: p ? !!(p.fl & 128) : false, home, upg: p ? p.upg : 0 });
+      owners.set(slot, { bank: p ? p.bank : 0, lock: p ? !!(p.fl & 128) : false, home, upg: p ? p.upg : 0, mood: p && p.fl & 16 ? 1 : 0 });
+    }
+    // A pig being sucked cries
+    for (const [, p] of latest) {
+      if (!(p.fl & 64)) continue;
+      let best = -1, bd = 1e9;
+      for (let i = 0; i < 8; i++) { const b = V.pigWorld(i, rot), d = Math.hypot(b[0] - p.x, b[1] - p.z); if (d < bd) { bd = d; best = i; } }
+      if (owners.has(best)) owners.get(best).mood = 2;
     }
     V.updatePigs(inGame ? rot : 0, inGame ? owners : new Map(), now, dt);
     V.updateItems(items, now, inGame ? lv : 0);
@@ -759,6 +795,12 @@
         d.leader = slot === lead && !teamsMode;
         d.team = teamsMode && roster.has(slot) ? roster.get(slot).team : -1;
         V.updateMouth(slot, d, now, dt);
+        // Falling off the world: scream
+        if (d.y < -0.8 && !screaming.has(slot)) {
+          screaming.add(slot);
+          floatText('AAAAAAAAA!', d.x, d.y + 2.5, d.z, '#ffffff', slot === mySlot ? 34 : 24, 1.4);
+          if (slot === mySlot || Math.random() < 0.5) Sfx.scream();
+        } else if (d.y > -0.2) screaming.delete(slot);
         if (d.y > -2) V.addShadow(d.x, d.z, d.y, lv, 1.6 + Math.min(1, d.carried / S.CAP) * 0.6);
         // name tag
         const tag = tagFor(slot);
@@ -798,6 +840,7 @@
       f.el.style.left = pt.x + 'px'; f.el.style.top = pt.y + 'px';
       f.el.style.opacity = Math.min(1, f.life / f.max * 3);
     }
+    V.setOrbit(inGame && (phase === 1 || phase === 2));
     if (now >= freezeUntil) V.render(now, dt, flush && inGame, focus);
     if (inGame) hud(dt);
   }
@@ -970,6 +1013,7 @@
     togglePause(false);
     showResults(null);
     $('menu').style.display = 'flex';
+    V.setDecor(true); V.setDisco(false); V.setBigHeads(false); V.updateGulls([]);
     $('hud').style.display = 'none';
     $('roombtn').style.display = 'none';
     $('touch').style.display = 'none';
@@ -1009,5 +1053,6 @@
 
   V.init(cv);
   V.level(0);
+  V.setDecor(true);
   requestAnimationFrame(frame);
 })();

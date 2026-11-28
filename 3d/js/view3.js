@@ -109,6 +109,7 @@ const View3 = (() => {
     for (let i = 0; i < 8; i++) pigs.push(makePig(i));
     makeItems();
     makeParticles();
+    setupExtras();
     resize();
     addEventListener('resize', resize);
   }
@@ -449,8 +450,9 @@ const View3 = (() => {
       add(new T.CylinderGeometry(0.22, 0.26, 0.75, 10), sx * 0.62, 0.38, -0.62);
     }
     const dark = toon(0x2a1830);
+    const pigEyes = [];
     for (const sx of [-1, 1]) {
-      mesh(new T.SphereGeometry(0.13, 8, 6), dark, sx * 0.42, 1.95, 1.3, body);
+      pigEyes.push(mesh(new T.SphereGeometry(0.13, 8, 6), dark, sx * 0.42, 1.95, 1.3, body));
       mesh(new T.CylinderGeometry(0.08, 0.08, 0.05, 8), dark, sx * 0.17, 1.5, 1.76, body).rotation.x = Math.PI / 2;
     }
     mesh(new T.BoxGeometry(0.85, 0.08, 0.2), dark, 0, 2.73, -0.1, body);
@@ -484,7 +486,7 @@ const View3 = (() => {
     }
     for (const h of [0.45, 0.9]) { const r = mesh(new T.TorusGeometry(S.BANK_ZONE, 0.06, 6, 48), toon(0xc98b52), 0, h, 0, fence); r.rotation.x = Math.PI / 2; }
     fence.visible = false; g.add(fence);
-    return { g, body, parts, zone, zoneFill, shield, spikes, cannon, fence, color: -1, squash: 0 };
+    return { g, body, parts, zone, zoneFill, shield, spikes, cannon, fence, eyes: pigEyes, color: -1, squash: 0, fxT: 0 };
   }
 
   // owners: slot -> {bank, lock}
@@ -509,8 +511,17 @@ const View3 = (() => {
       if (pig.squash > 0) pig.squash = Math.max(0, pig.squash - dt * 3);
       const sq = Math.sin(pig.squash * 12) * pig.squash * 0.25;
       pig.body.scale.set(1 + grow + sq, 1 + grow - sq, 1 + grow + sq);
-      pig.body.position.y = o ? 0 : 0;
-      pig.body.rotation.z = o ? 0 : Math.sin(now * 0.001 + i) * 0.03;
+      // Moods: a pig being fed bounces and squints happily (hearts!); a pig being sucked dry shivers and cries.
+      const mood = o ? o.mood || 0 : 0;
+      pig.body.position.y = mood === 1 ? Math.abs(Math.sin(now * 0.018)) * 0.35 : 0;
+      pig.body.rotation.z = mood === 2 ? Math.sin(now * 0.07) * 0.06 : o ? Math.sin(now * 0.002 + i) * 0.015 : Math.sin(now * 0.001 + i) * 0.03;
+      for (const e of pig.eyes) e.scale.y = mood === 1 ? 0.25 : mood === 2 ? 1.35 : (((now + i * 700) % 3500) < 120 ? 0.15 : 1);
+      if (mood && (pig.fxT -= dt) <= 0) {
+        pig.fxT = mood === 1 ? 0.25 : 0.12;
+        const w = pig.g.getWorldPosition(v3);
+        if (mood === 1) burst(w.x, 3.4, w.z, 2, 0xff5c9a, 1.2, 3, 0.9, 2);
+        else { const fx = Math.sin(pig.g.rotation.y), fz = Math.cos(pig.g.rotation.y); burst(w.x + fx * 1.3, 2, w.z + fz * 1.3, 2, 0x5ad0ff, 1, 0, 0.6, 14); }
+      }
       pig.shield.visible = !!(o && o.lock);
       pig.spikes.visible = !!(o && o.upg & 1);
       pig.fence.visible = !!(o && o.upg & 2);
@@ -581,6 +592,11 @@ const View3 = (() => {
       const pupil = mesh(new T.SphereGeometry(0.1, 10, 8), black, 0, 0, 0.16, e);
       eyes.push(pupil);
     }
+    const brows = [];
+    for (const sx of [-1, 1]) {
+      const b = mesh(new T.BoxGeometry(0.3, 0.07, 0.07), toon(0x1a1030), sx * 0.27, 0.9, R0 * 0.92 + 0.45, hinge);
+      b.userData.sx = sx; brows.push(b);
+    }
     const h = hat(slot);
     h.position.set(0, 0.72, R0 * 0.92 - 0.05);
     hinge.add(h);
@@ -609,7 +625,8 @@ const View3 = (() => {
     const starHat = mesh(starGeo(), toon(0xffd23f, { emissive: 0x8a6000 }), 0, 3.1, 0, bob);
     starHat.scale.setScalar(0.7); starHat.visible = false;
     scene.add(root);
-    return { teamRing, starHat, root, bob, legs, head, hinge, tongue, eyes, glove, fist, stars, crown, hat: h, aura, open: 0, walk: 0, px: 0, pz: 0, face: 0, chomp: 0, spit: 0 };
+    return { teamRing, starHat, root, bob, legs, head, hinge, tongue, eyes, brows, glove, fist, stars, crown, hat: h, aura, open: 0, walk: 0, px: 0, pz: 0, py: 0, face: 0, chomp: 0, spit: 0,
+      sq: 0, sqV: 0, eyeP: [0, 0], eyeV: [0, 0], lvx: 0, lvz: 0, wasGround: true, wasStun: false, dustT: 0, sweatT: 0 };
   }
 
   function mouth(slot) {
@@ -626,8 +643,8 @@ const View3 = (() => {
   function spitAnim(slot) { const m = mouths.get(slot); if (m) m.spit = 0.18; }
 
   // d: {x, y, z, face, fl, carried, leader}
-  function updateMouth(slot, d, now, dt) {
-    const m = mouth(slot);
+  function updateMouth(slot, d, now, dt, obj) {
+    const m = obj || mouth(slot);
     const flash = (d.fl & 8) && !(d.fl & 2) && ((now / 60) | 0) % 2;
     m.root.visible = !flash;
     m.root.position.set(d.x, d.y + hAt(d.x, d.z), d.z);
@@ -641,8 +658,12 @@ const View3 = (() => {
     while (da < -Math.PI) da += Math.PI * 2;
     m.face += da * Math.min(1, dt * 18);
     m.root.rotation.y = m.face;
-    const speed = Math.hypot(d.x - m.px, d.z - m.pz) / Math.max(dt, 0.001);
-    m.px = d.x; m.pz = d.z;
+    const idt = 1 / Math.max(dt, 0.001);
+    const vx = (d.x - m.px) * idt, vz = (d.z - m.pz) * idt, vy = (d.y - m.py) * idt;
+    const speed = Math.hypot(vx, vz);
+    const ax = Math.max(-60, Math.min(60, (vx - m.lvx) * idt)), az = Math.max(-60, Math.min(60, (vz - m.lvz) * idt));
+    m.lvx = vx; m.lvz = vz;
+    m.px = d.x; m.pz = d.z; m.py = d.y;
     const grounded = d.fl & 1, stunned = d.fl & 2, sucking = d.fl & 32, dep = d.fl & 16;
     const fat = Math.min(1, d.carried / S.CAP);
     // Legs and bounce
@@ -651,8 +672,20 @@ const View3 = (() => {
     const sw = grounded ? Math.sin(m.walk) * Math.min(1, speed / 4) * 0.75 : -0.5;
     m.legs[0].rotation.x = sw; m.legs[1].rotation.x = grounded ? -sw : 0.4;
     m.bob.position.y = grounded ? Math.abs(Math.sin(m.walk)) * 0.12 * Math.min(1, speed / 4) : 0;
+    // Squash and stretch on a spring: squish on landing, stretch on take-off, jiggle when hit
+    if (grounded && !m.wasGround) m.sqV -= 3.2;
+    if (!grounded && m.wasGround && vy > 2) m.sqV += 2.6;
+    if (stunned && !m.wasStun) m.sqV += 4.5;
+    m.wasGround = !!grounded; m.wasStun = !!stunned;
+    m.sqV += (-70 * m.sq - 6 * m.sqV) * Math.min(dt, 0.05);
+    m.sq = Math.max(-0.38, Math.min(0.38, m.sq + m.sqV * Math.min(dt, 0.05)));
+    m.bob.scale.set(1.25 * (1 - m.sq * 0.5), 1.25 * (1 + m.sq), 1.25 * (1 - m.sq * 0.5));
+    // Dust puffs when running, sweat when stuffed
+    if (grounded && speed > 5 && (m.dustT -= dt) <= 0) { m.dustT = 0.11; burst(d.x - vx * 0.03, d.y + 0.15, d.z - vz * 0.03, 2, 0xe8dcc0, 1.4, 0.8, 0.35, 3); }
+    if (fat > 0.65 && (m.sweatT -= dt) <= 0) { m.sweatT = 0.3; burst(d.x, d.y + 2.6, d.z, 1, 0x8fe3ff, 2.2, 1.5, 0.5, 14); }
     // Cheeks puff up with what's in your mouth
-    m.head.scale.set(1 + fat * 0.55, 1 + fat * 0.2, 1 + fat * 0.35);
+    m.head.scale.set((1 + fat * 0.55) * bigHead, (1 + fat * 0.2) * bigHead, (1 + fat * 0.35) * bigHead);
+    m.head.position.y = 1.25 + (bigHead - 1) * 0.45;
     // Mouth opening
     if (m.chomp > 0) m.chomp -= dt;
     if (m.spit > 0) m.spit -= dt;
@@ -672,6 +705,7 @@ const View3 = (() => {
     else if (m.chomp > 0) open = ((now / 55) | 0) % 2 ? 0.6 : 0.05;
     else if (d.fl & 4) open = 0.55;
     else if (!grounded) open = 0.35;
+    else if (d.carried > 0) open = 0.06 + 0.16 * Math.abs(Math.sin(now * 0.011 + slot)); // chew chew chew
     m.open += (open - m.open) * Math.min(1, dt * (m.chompA > 0 ? 45 : 22));
     m.hinge.rotation.x = -m.open;
     m.tongue.position.z = 0.15 + (sucking ? Math.sin(now * 0.03) * 0.08 : 0);
@@ -679,7 +713,25 @@ const View3 = (() => {
     for (let i = 0; i < 2; i++) {
       const e = m.eyes[i];
       if (stunned) { const a = now * 0.02 + i * 3; e.position.set(Math.cos(a) * 0.08, Math.sin(a) * 0.08, 0.16); }
-      else e.position.set(Math.sin(now * 0.003 + slot) * 0.03, -0.02 + Math.sin(m.walk * 0.5) * 0.02, 0.17);
+      else {
+        // Pupils slosh around against the way you accelerate, then wobble back
+        const c = Math.cos(m.face), sn = Math.sin(m.face);
+        const lx = -(ax * c - az * sn) * 0.0025, ly = -0.03 - Math.min(0.05, Math.abs(vy) * 0.004) * Math.sign(vy);
+        const k = i ? 0.85 : 1;
+        for (const [ax2, tgt] of [[0, lx * k], [1, ly]]) {
+          m.eyeV[ax2] += ((tgt - m.eyeP[ax2]) * 160 - m.eyeV[ax2] * 7) * Math.min(dt, 0.05);
+          m.eyeP[ax2] += m.eyeV[ax2] * Math.min(dt, 0.05);
+        }
+        const px = Math.max(-0.1, Math.min(0.1, m.eyeP[0] * k)), py = Math.max(-0.1, Math.min(0.1, m.eyeP[1]));
+        e.position.set(px, py, 0.17);
+      }
+    }
+    // Eyebrows: angry when winding up or fighting, sad when stunned or caught, shocked when falling
+    const angry = charging || d.fl & 4 || holding, sad = stunned || held || fat >= 1, shock = d.y < -0.5 || m.chompA > 0;
+    for (const b of m.brows) {
+      const sx = b.userData.sx;
+      b.rotation.z = angry ? sx * 0.55 : sad ? -sx * 0.45 : 0;
+      b.position.y = shock ? 1.02 : angry ? 0.84 : 0.9;
     }
     // Glove
     m.glove.visible = !!(d.fl & 4) || !!charging || !!(d.fl & 8192 && !(d.fl & 2));
@@ -900,10 +952,91 @@ const View3 = (() => {
 
   // ---------------------------------------------------------------- frame
   let shake = 0, cine = null;
+  let bigHead = 1, bigHeadTarget = 1, discoOn = false, orbit = false, orbitA = 0;
+  let disco = null, ringPool = [], gulls = new Map(), decor = [];
+  function setupExtras() {
+    // Disco Fever: coloured lights swirling round a mirror ball
+    disco = { lights: [], ball: null };
+    for (const c of [0xff3ab0, 0x3af0ff, 0xffe14d]) { const l = new T.PointLight(c, 0, 30, 1.2); scene.add(l); disco.lights.push(l); }
+    const ball = mesh(new T.IcosahedronGeometry(0.9, 1), new T.MeshStandardMaterial({ color: 0xe8ecff, metalness: 0.9, roughness: 0.15, flatShading: true, emissive: 0x333344 }), 0, 9, 0);
+    ball.visible = false; scene.add(ball); disco.ball = ball;
+    // Impact rings
+    for (let i = 0; i < 10; i++) {
+      const r = new T.Mesh(new T.RingGeometry(0.75, 1, 40), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: T.DoubleSide }));
+      r.visible = false; r.userData = { t: 1, max: 0.35, size: 2 }; scene.add(r); ringPool.push(r);
+    }
+  }
+  function ring(x, y, z, color, size) {
+    const r = ringPool.find((q) => !q.visible) || ringPool[0];
+    r.position.set(x, y, z); r.material.color.setHex(color || 0xffffff);
+    r.userData.t = 0; r.userData.size = size || 2.2; r.visible = true;
+  }
+  function makeGull() {
+    const g = new T.Group(), white = toon(0xffffff);
+    mesh(new T.SphereGeometry(0.45, 12, 10), white, 0, 0, 0, g).scale.set(0.8, 0.7, 1.5);
+    mesh(new T.SphereGeometry(0.28, 10, 8), white, 0, 0.25, 0.6, g);
+    const beak = mesh(new T.ConeGeometry(0.1, 0.45, 8), toon(0xffa21a), 0, 0.2, 1.0, g); beak.rotation.x = Math.PI / 2;
+    for (const sx of [-1, 1]) mesh(new T.SphereGeometry(0.06, 6, 6), toon(0x111111), sx * 0.15, 0.33, 0.78, g);
+    const wings = [];
+    for (const sx of [-1, 1]) { const p = new T.Group(); p.position.set(sx * 0.3, 0.1, 0); g.add(p); mesh(new T.BoxGeometry(1.2, 0.05, 0.5), toon(0xdfe6ee), sx * 0.6, 0, 0, p); wings.push(p); }
+    const coin = mesh(new T.CylinderGeometry(0.32, 0.32, 0.1, 14), toon(0xffcf33, { emissive: 0x4a3000 }), 0, -0.45, 0.5, g);
+    coin.rotation.x = Math.PI / 2;
+    scene.add(g);
+    return { g, wings, coin, x: 0, y: 0, z: 0 };
+  }
+  function updateGulls(arr) {
+    const seen = new Set();
+    for (const a of arr) {
+      seen.add(a[0]);
+      let gl = gulls.get(a[0]);
+      if (!gl) { gl = makeGull(); gl.x = a[1]; gl.y = a[2]; gl.z = a[3]; gulls.set(a[0], gl); }
+      gl.tx = a[1]; gl.ty = a[2]; gl.tz = a[3]; gl.h = a[4]; gl.coin.visible = !!a[5];
+    }
+    for (const [id, gl] of gulls) if (!seen.has(id)) { scene.remove(gl.g); gulls.delete(id); }
+  }
+  // The title screen: four mouths dancing in a line
+  function setDecor(on) {
+    if (on && !decor.length) for (let i = 0; i < 4; i++) decor.push(makeMouth([0, 3, 5, 7][i]));
+    if (!on) { for (const m of decor) scene.remove(m.root); decor = []; }
+  }
+  function updateDecor(now, dt) {
+    decor.forEach((m, i) => {
+      const beat = now * 0.0085 + i * 0.9;
+      const hop = Math.max(0, Math.sin(beat)) * 0.9;
+      const d = { x: [-9.5, -7, 7, 9.5][i], y: hop, z: [1, 4.5, 4.5, 1][i], face: Math.sin(now * 0.002 + i) * 0.5, fl: hop < 0.05 ? 1 : 0, carried: i * 45 };
+      updateMouth([0, 3, 5, 7][i], d, now, dt, m);
+      m.open = 0.2 + Math.abs(Math.sin(beat * 2)) * 0.8;
+      m.hinge.rotation.x = -m.open;
+    });
+  }
   function addShake(s) { shake = Math.max(shake, s); }
   function render(now, dt, flush, focus) {
     if (shadows.userData.n != null) { shadows.count = shadows.userData.n; shadows.instanceMatrix.needsUpdate = true; shadows.userData.n = 0; }
     stepParticles(dt);
+    updateDecor(now, dt);
+    bigHead += (bigHeadTarget - bigHead) * Math.min(1, dt * 4);
+    for (const r of ringPool) {
+      if (!r.visible) continue;
+      const u = (r.userData.t += dt) / r.userData.max;
+      if (u >= 1) { r.visible = false; continue; }
+      r.scale.setScalar(0.3 + u * r.userData.size); r.material.opacity = (1 - u) * 0.9; r.quaternion.copy(camera.quaternion);
+    }
+    for (const gl of gulls.values()) {
+      const k = Math.min(1, dt * 12);
+      gl.x += (gl.tx - gl.x) * k; gl.y += (gl.ty - gl.y) * k; gl.z += (gl.tz - gl.z) * k;
+      gl.g.position.set(gl.x, gl.y, gl.z); gl.g.rotation.y = gl.h;
+      const f = Math.sin(now * 0.025 + gl.x) * 0.7;
+      gl.wings[0].rotation.z = f; gl.wings[1].rotation.z = -f;
+    }
+    if (disco) {
+      disco.ball.visible = discoOn;
+      disco.lights.forEach((l, i) => {
+        l.intensity += ((discoOn ? 60 : 0) - l.intensity) * Math.min(1, dt * 3);
+        const a = now * 0.0015 + i * 2.09;
+        l.position.set(Math.cos(a) * 7, 5, Math.sin(a) * 7);
+      });
+      if (discoOn) disco.ball.rotation.y += dt * 1.5;
+    }
     for (const c of clouds) {
       c.userData.a += c.userData.sp * dt;
       c.position.x = Math.cos(c.userData.a) * c.userData.r;
@@ -928,6 +1061,12 @@ const View3 = (() => {
     // Ease the camera slightly toward the local player so the far side isn't tiny.
     let fx = focus ? focus[0] * 0.18 : 0, fz = focus ? focus[1] * 0.12 : 0;
     camera.position.set(camBase.x + fx, camBase.y, camBase.z + fz);
+    if (orbit) { // results screens: a slow victory lap round the arena
+      orbitA += dt * 0.14;
+      const r = Math.hypot(camBase.z, 0) * 1.05;
+      camera.position.set(Math.sin(orbitA) * r, camBase.y * 0.8, Math.cos(orbitA) * r);
+      fx = 0; fz = 0;
+    } else orbitA *= 0.9;
     if (cine) {
       cine.t += dt;
       const k = Math.sin(Math.min(1, cine.t / cine.dur) * Math.PI) * 0.62;
@@ -961,6 +1100,10 @@ const View3 = (() => {
     updateItems, addShadow, burst, lob, addShake, render, project, pigWorld,
     mouths: () => mouths,
     setLevelState: (st) => { lvState = st; },
+    ring, updateGulls, setDecor,
+    setDisco: (on) => { discoOn = !!on; },
+    setBigHeads: (on) => { bigHeadTarget = on ? 1.8 : 1; },
+    setOrbit: (on) => { orbit = !!on; },
     cinematic: (x, y, z, dur) => { cine = { x, y, z, dur: dur || 1.2, t: 0 }; },
     debugCam: (c) => { debugCam = c; },
   };

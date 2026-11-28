@@ -61,6 +61,9 @@ const Sfx = (() => {
     { tempo: 100, root: 45, scale: [0, 2, 3, 5, 7, 9, 10], progs: [[0, 3, 0, 4], [0, 5, 3, 4], [3, 4, 0, 0], [1, 4, 0, 0]], bass: 1, lead: 'triangle', leadVol: 0.06, swing: 0.24 },
     // 2: bubbly minor, pulsing bass and arpeggios (the Drain)
     { tempo: 114, root: 50, scale: [0, 2, 3, 5, 7, 8, 10], progs: [[0, 5, 6, 4], [0, 3, 4, 0], [5, 6, 0, 0], [0, 6, 5, 4]], bass: 2, lead: 'sine', leadVol: 0.07, swing: 0.08 },
+    // 3: disco (Disco Fever): four on the floor, octave bass
+    { tempo: 122, root: 45, scale: [0, 2, 3, 5, 7, 8, 10], progs: [[0, 5, 3, 4], [0, 3, 5, 4], [0, 0, 5, 5]], bass: 3, lead: 'square', leadVol: 0.024, swing: 0,
+      dr: { k: '1000100010001000', s: '0000100000001000', h: '0010001000100010' } },
   ];
   const RHYTHMS = ['1000101000101000', '1010001010100000', '1001001010010000', '1000100010101010', '1110001000100010', '1000000010100100', '0010101000101010', '1000101010001000'];
   const DRUMS = [
@@ -136,7 +139,7 @@ const Sfx = (() => {
     if (bar % 8 === 0 && sub === 0) newSection();
     const st = style, b = bar % 8, i = sub, chord = sec.prog[b >> 1];
     // Drums, with a fill into the next section
-    const D = sec.drums, fill = sec.fill && b === 7 && i >= 12;
+    const D = st.dr && sec.kind !== 'break' ? st.dr : sec.drums, fill = sec.fill && b === 7 && i >= 12;
     if (D.k[i] === '1' && !fill) kick(t);
     if (D.s[i] === '1' || fill) hiss(t, 0.1, fill ? 0.05 + (i - 12) * 0.025 : 0.09, 1800);
     if (D.h[i] === '1') hiss(t, 0.035, 0.025, 7000);
@@ -149,6 +152,9 @@ const Sfx = (() => {
     } else if (st.bass === 1) {
       if (i % 4 === 0) note(mtof(degMidi(chord + [0, 2, 4, 5][i >> 2]) - 12), t, sd * 3.6, 'triangle', 0.15);
       if (i === 0) for (const c of [0, 2, 4, 6]) note(mtof(degMidi(chord + c)), t, sd * 14, 'sine', 0.012);
+    } else if (st.bass === 3) {
+      if (i % 2 === 0) note(mtof(root + (i % 4 === 2 ? 12 : 0)), t, sd * 1.3, 'square', 0.05);
+      if (i === 2 || i === 10) for (const c of [0, 2, 4]) note(mtof(degMidi(chord + c) + 12), t, sd * 1.2, 'sawtooth', 0.01);
     } else {
       if (i % 2 === 0) note(mtof(root), t, sd * 1.4, 'triangle', i % 4 === 0 ? 0.15 : 0.08);
       if (sec.kind !== 'break' && i % 2 === 1) note(mtof(degMidi(chord + [0, 2, 4, 7][(i >> 1) % 4]) + 12), t, sd * 1.2, 'sine', 0.02);
@@ -227,6 +233,10 @@ const Sfx = (() => {
     boom(v) { v = v || 1; noise(0.25, 0.35 * v, 200); tone(90, 0.3, 'sine', 0.25 * v, 40); },
     raspberry() { tone(110 + Math.random() * 40, 0.35, 'sawtooth', 0.09, 90); noise(0.3, 0.08, 400); },
     muted: () => mode === 2,
+    scream() { tone(900, 1.1, 'sawtooth', 0.07, 260); tone(1150, 1.1, 'square', 0.03, 330); },
+    nom() { tone(180, 0.07, 'square', 0.06, 120); noise(0.05, 0.08, 900, 0.03); },
+    ooh() { const o = ac && ac.createOscillator(); if (!o) return; noise(0.9, 0.06, 500); tone(240, 0.9, 'sawtooth', 0.025, 330); tone(300, 0.9, 'sawtooth', 0.02, 410); },
+    squawk() { tone(1300, 0.12, 'sawtooth', 0.08, 700); tone(1100, 0.15, 'sawtooth', 0.06, 600, 0.13); },
     star() { [784, 988, 1175, 1568, 1976].forEach((f, i) => tone(f, 0.18, 'square', 0.07, null, i * 0.08)); },
   };
 })();

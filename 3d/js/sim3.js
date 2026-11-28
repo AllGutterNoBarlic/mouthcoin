@@ -10,7 +10,7 @@ const Sim3 = (() => {
   const MAX_PLAYERS = 8, BOT_FILL = 4, RESERVE_TICKS = 60 * 30;
   const SLOT_ORDER = [4, 0, 2, 6, 3, 5, 1, 7];
   const BOT_NAMES = ['GARY', 'CHUNK', 'MR TEETH', 'BEEF', 'KEVIN', 'SLOP', 'MOIST', 'GRANDMA', 'BIG TONY', 'NUGGET', 'GUMS', 'DENTURE'];
-  const EV = { MONSOON: 1, MOON: 2, ANVIL: 4, FRENZY: 7, FLUSH: 8, MOUTH: 9 };
+  const EV = { MONSOON: 1, MOON: 2, ANVIL: 4, FRENZY: 7, FLUSH: 8, MOUTH: 9, DISCO: 10, BIGHEAD: 11, GULLS: 12 };
   const ROUNDS = 3, MINIGAME = 13;
   // Slot machine symbols: coin, pig, anvil, mouth, lemon
   const REEL_W = [3, 2, 2, 2, 3];
@@ -89,6 +89,8 @@ const Sim3 = (() => {
       this.mouth = { st: 0, t: 9 + Math.random() * 4, mo: 0 };
       this.slots = { st: 0, t: 0, by: -1, reels: [4, 4, 4], cd: 0 };
       this.mg = null;
+      this.gulls = [];
+      this.gullId = 1;
       this.phase = 0;
       this.timeLeft = ROUND_TIME;
       this.intro = INTRO;
@@ -429,7 +431,7 @@ const Sim3 = (() => {
         if (it.t === S.T_STAR) { if (this.mg) { this.mg.holder = best.slot; this.out.fx.push(['mg', best.slot]); } }
         else if (it.t === S.T_BOX) this.openBox(best);
         else {
-          const v = it.v * (best.golden > 0 ? 2 : 1);
+          const v = it.v * (best.golden > 0 ? 2 : 1) * (this.event && this.event.id === EV.DISCO ? 2 : 1);
           best.s.carried += v;
           best.st.eaten += v;
         }
@@ -503,7 +505,8 @@ const Sim3 = (() => {
       // Home turf: inside your own pig's circle the glove is huge and hits much harder.
       // A charged haymaker grows the glove and hits harder again.
       const home = !!pl.punchHome, pow = pl.punchPow || 0;
-      const GR = (home ? 2.75 : 2.0) * (1 + 0.25 * pow), BR = (home ? 1.85 : 1.45) * (1 + 0.15 * pow);
+      const big = this.event && this.event.id === EV.BIGHEAD ? 1 : 0;
+      const GR = (home ? 2.75 : 2.0) * (1 + 0.25 * pow) + 0.35 * big, BR = (home ? 1.85 : 1.45) * (1 + 0.15 * pow) + 0.45 * big;
       const gx = p.x + fx * (home ? 1.5 : 1.15), gz = p.z + fz * (home ? 1.5 : 1.15);
       const lags = pl.bot ? [0] : [0, 5, 10, 15, 20];
       const lead = this.leader();
@@ -512,6 +515,10 @@ const Sim3 = (() => {
       if (L.pillar && L.pillar.slots && !pl.punchHits.has('slot') && Math.hypot(gx, gz) < L.pillar.r + 1.4 && p.y < L.pillar.h) {
         pl.punchHits.add('slot');
         if (this.phase === 0 && this.slots.st === 0 && this.slots.cd <= 0) this.pullSlots(pl);
+      }
+      for (const g of this.gulls) {
+        if (pl.punchHits.has('g' + g.id) || g.y > p.y + 4) continue;
+        if (Math.hypot(g.x - gx, g.z - gz) < 2.0 || Math.hypot(g.x - p.x, g.z - p.z) < 1.6) { pl.punchHits.add('g' + g.id); this.gullHit(pl, g); }
       }
       for (const o of this.players.values()) {
         if (o === pl || pl.punchHits.has(o.slot) || this.mate(pl, o)) continue;
@@ -537,7 +544,7 @@ const Sim3 = (() => {
         let kx = q.x - p.x + fx, kz = q.z - p.z + fz;
         const kd = Math.hypot(kx, kz) || 1; kx /= kd; kz /= kd;
         const fat = Math.min(1, q.carried / S.CAP);
-        const k = (mega ? 21 : 10 + 7 * fat) * (home ? 1.45 : 1) * (1 + 0.6 * pow);
+        const k = (mega ? 21 : 10 + 7 * fat) * (home ? 1.45 : 1) * (1 + 0.6 * pow) * (big ? 1.25 : 1);
         q.carried -= drop;
         q.stun = mega ? 1.1 : home || pow > 0.5 ? 0.9 : 0.7; q.inv = 1.0; q.punchT = 0;
         q.vx = kx * k; q.vz = kz * k; q.vy = (mega ? 8 : 5.5) + 3 * pow; q.grounded = false;
@@ -693,6 +700,51 @@ const Sim3 = (() => {
       else if (m.st === 2) { m.mo = Math.min(1, 1 - m.t / 0.35); if (m.t <= 0) { m.st = 3; m.t = 2.6; m.mo = 1; } }
       else if (m.st === 3 && m.t <= 0) { m.st = 4; m.t = 0.45; }
       else if (m.st === 4) { m.mo = Math.max(0, m.t / 0.45); if (m.t <= 0) { m.st = 0; m.mo = 0; m.t = 9 + Math.random() * 5; } }
+    }
+
+    // Seagulls: they swoop in, grab coins off the floor and fly away with them.
+    spawnGulls(n) {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        this.gulls.push({ id: this.gullId++, x: Math.cos(a) * (S.R + 7), y: 7 + Math.random() * 3, z: Math.sin(a) * (S.R + 7), st: 0, tgt: -1, v: 0, h: a + Math.PI, wait: i * 0.6 });
+      }
+    }
+    tickGulls() {
+      const taken = new Set(this.gulls.map((g) => g.tgt));
+      for (const g of this.gulls) {
+        if (g.wait > 0) { g.wait -= DT; continue; }
+        if (g.st === 0 && !this.event) g.st = 1; // event over: everyone leaves
+        let tx, ty, tz, sp;
+        if (g.st === 0) {
+          let it = this.items.get(g.tgt);
+          if (!it || !it.rest || it.t > 3) {
+            it = null; let bd = 1e9;
+            for (const c of this.items.values()) {
+              if (!c.rest || c.t > 3 || taken.has(c.id)) continue;
+              const d = Math.hypot(c.x - g.x, c.z - g.z) - c.v * 0.2;
+              if (d < bd) { bd = d; it = c; }
+            }
+            g.tgt = it ? it.id : -1; if (it) taken.add(it.id);
+          }
+          if (it) { tx = it.x; ty = it.y + 0.6; tz = it.z; sp = 9; }
+          else { const a = g.h + 0.02; tx = Math.cos(a) * 6; ty = 6; tz = Math.sin(a) * 6; sp = 6; }
+          if (it && Math.hypot(it.x - g.x, it.z - g.z) < 0.9 && Math.abs(g.y - ty) < 1) {
+            this.killItem(it, -2);
+            g.v = it.v; g.st = 1;
+            this.out.fx.push(['gs', r2(g.x), r2(g.y), r2(g.z), g.v]);
+          }
+        } else { const d = Math.hypot(g.x, g.z) || 1; tx = g.x / d * (S.R + 12); tz = g.z / d * (S.R + 12); ty = 10; sp = 8; }
+        const dx = tx - g.x, dy = ty - g.y, dz = tz - g.z, dd = Math.hypot(dx, dy, dz) || 1;
+        const st = Math.min(dd, sp * DT);
+        g.x += dx / dd * st; g.y += dy / dd * st; g.z += dz / dd * st;
+        if (Math.hypot(dx, dz) > 0.05) g.h = Math.atan2(dx, dz);
+      }
+      this.gulls = this.gulls.filter((g) => g.st === 0 || g.wait > 0 || Math.hypot(g.x, g.z) < S.R + 11);
+    }
+    gullHit(pl, g) {
+      if (g.v > 0) this.burst(g.x, g.y, g.z, g.v, 0, 0, 1);
+      this.out.fx.push(['gp', pl.slot, r2(g.x), r2(g.y), r2(g.z), g.v]);
+      g.v = 0; g.st = 1; g.y += 1;
     }
 
     // The Seesaw tips toward wherever the weight is (money in your mouth counts).
@@ -1013,8 +1065,9 @@ const Sim3 = (() => {
       if (this.event && (this.event.t -= DT) <= 0) this.event = null;
       if (!this.eventDone && this.timeLeft < this.eventAt) {
         this.eventDone = true;
-        const id = [EV.MONSOON, EV.MOON, EV.ANVIL][(Math.random() * 3) | 0];
-        this.event = { id, t: 12 };
+        const id = [EV.MONSOON, EV.MOON, EV.ANVIL, EV.DISCO, EV.BIGHEAD, EV.GULLS][(Math.random() * 6) | 0];
+        this.event = { id, t: id === EV.GULLS ? 16 : 13 };
+        if (id === EV.GULLS) this.spawnGulls(5);
         this.out.fx.push(['e', id]);
       }
       if (!this.frenzy && this.timeLeft <= 20) { this.frenzy = true; this.out.fx.push(['e', EV.FRENZY]); }
@@ -1060,6 +1113,7 @@ const Sim3 = (() => {
           if (this.event && this.event.id === EV.MONSOON) mult *= 3;
           this.spawnRain(mult);
           this.tickEvents();
+          this.tickGulls();
           if (L.seesaw) this.tickTilt();
           if (L.mouth) this.tickMouth();
           if (L.pillar && L.pillar.slots) this.tickSlots();
@@ -1094,6 +1148,7 @@ const Sim3 = (() => {
         ev: this.event ? [this.event.id, r2(this.event.t)] : 0, fz: this.frenzy ? 1 : 0, fl: this.flushT > 0 ? 1 : 0,
         tt: [r2(this.tilt[0]), r2(this.tilt[1])], mo: r2(this.mouth.mo), mw: this.mouth.st === 1 ? 1 : 0,
         sm: [this.slots.st, this.slots.reels[0], this.slots.reels[1], this.slots.reels[2], this.slots.by],
+        gl: this.gulls.filter((g) => g.wait <= 0).map((g) => [g.id, r2(g.x), r2(g.y), r2(g.z), r2(g.h), g.v > 0 ? 1 : 0]),
         it: (this.phase === 0 || this.phase === 3) && this.intro > 0 ? r2(this.intro) : 0,
         p: ps, sp: out.sp, rm: out.rm, fx: out.fx,
       };
