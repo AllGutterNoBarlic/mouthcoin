@@ -380,7 +380,7 @@ const Sim3 = (() => {
 
     stepPlayer(pl, bits, env) {
       const ev = S.stepPlayer(pl.s, bits, env);
-      if (ev & 2) pl.punchHits = new Set();
+      if (ev & 2) { pl.punchHits = new Set(); pl.punchHome = S.atHome(pl.s, pl.slot, this.rot); }
       if (pl.s.punchT > 0 && pl.punchHits) this.punchCheck(pl);
       if (ev & 4) this.spit(pl);
       if (ev & 16) this.fellOff(pl);
@@ -394,7 +394,10 @@ const Sim3 = (() => {
     // depending on their connection, so we also test where targets were back then.
     punchCheck(pl) {
       const p = pl.s, fx = Math.sin(p.face), fz = Math.cos(p.face);
-      const gx = p.x + fx * 1.15, gz = p.z + fz * 1.15;
+      // Home turf: inside your own pig's circle the glove is huge and hits much harder.
+      const home = !!pl.punchHome;
+      const GR = home ? 2.75 : 2.0, BR = home ? 1.85 : 1.45;
+      const gx = p.x + fx * (home ? 1.5 : 1.15), gz = p.z + fz * (home ? 1.5 : 1.15);
       const lags = pl.bot ? [0] : [0, 5, 10, 15, 20];
       const lead = this.leader();
       for (const o of this.players.values()) {
@@ -405,21 +408,21 @@ const Sim3 = (() => {
         for (const lag of lags) {
           const h = lag ? this.past(o, lag) : [q.x, q.y, q.z];
           if (Math.abs(h[1] - p.y) > 1.9) continue;
-          if (Math.hypot(h[0] - gx, h[2] - gz) < 2.0 || Math.hypot(h[0] - p.x, h[2] - p.z) < 1.45) { hit = true; break; }
+          if (Math.hypot(h[0] - gx, h[2] - gz) < GR || Math.hypot(h[0] - p.x, h[2] - p.z) < BR) { hit = true; break; }
         }
         if (!hit) continue;
         pl.punchHits.add(o.slot);
         const revenge = pl.rage >= 3, mega = pl.mega > 0 || revenge, bounty = lead === o;
         // Bully block: the same attacker gets no money from you twice within 3 seconds.
         const bully = o.hitBy === pl.slot && this.tick - o.hitAt < 180 && !mega;
-        const drop = this.phase === 0 && !bully ? Math.ceil(q.carried * (mega ? 1 : bounty ? 0.5 : 0.35)) : 0;
+        const drop = this.phase === 0 && !bully ? Math.ceil(q.carried * (mega ? 1 : home ? 0.6 : bounty ? 0.5 : 0.35)) : 0;
         // Knock them away from you; the fuller their mouth, the further they fly.
         let kx = q.x - p.x + fx, kz = q.z - p.z + fz;
         const kd = Math.hypot(kx, kz) || 1; kx /= kd; kz /= kd;
         const fat = Math.min(1, q.carried / S.CAP);
-        const k = mega ? 21 : 10 + 7 * fat;
+        const k = (mega ? 21 : 10 + 7 * fat) * (home ? 1.45 : 1);
         q.carried -= drop;
-        q.stun = mega ? 1.1 : 0.7; q.inv = 1.0; q.punchT = 0;
+        q.stun = mega ? 1.1 : home ? 0.9 : 0.7; q.inv = 1.0; q.punchT = 0;
         q.vx = kx * k; q.vz = kz * k; q.vy = mega ? 8 : 5.5; q.grounded = false;
         o.suckT = 0;
         o.hitBy = pl.slot; o.hitAt = this.tick;
@@ -428,7 +431,7 @@ const Sim3 = (() => {
         p.vx *= 0.25; p.vz *= 0.25; // the lunge stops on impact
         this.burst(q.x, q.y + 1, q.z, drop, kx, kz, 1);
         pl.st.hits++; o.st.lost += drop;
-        this.out.fx.push(['h', pl.slot, o.slot, r2(q.x), r2(q.y + 1), r2(q.z), drop, (mega ? 1 : 0) | (bounty ? 2 : 0) | (bully ? 4 : 0) | (revenge ? 8 : 0)]);
+        this.out.fx.push(['h', pl.slot, o.slot, r2(q.x), r2(q.y + 1), r2(q.z), drop, (mega ? 1 : 0) | (bounty ? 2 : 0) | (bully ? 4 : 0) | (revenge ? 8 : 0) | (home ? 16 : 0)]);
       }
     }
 
@@ -697,7 +700,7 @@ const Sim3 = (() => {
         const p = pl.s;
         const fl = (p.grounded ? 1 : 0) | (p.stun > 0 ? 2 : 0) | (p.punchT > 0 ? 4 : 0) | (p.inv > 0 ? 8 : 0) | (pl.dep ? 16 : 0) |
           (p.suck ? 32 : 0) | (pl.sip >= 0 ? 64 : 0) | (pl.lock > 0 ? 128 : 0) | (pl.magnet > 0 ? 256 : 0) | (pl.golden > 0 ? 512 : 0) |
-          (pl.mega > 0 ? 1024 : 0) | (p.turbo > 0 ? 2048 : 0) | (pl.rage >= 3 ? 4096 : 0);
+          (pl.mega > 0 ? 1024 : 0) | (p.turbo > 0 ? 2048 : 0) | (pl.rage >= 3 ? 4096 : 0) | (S.atHome(p, pl.slot, this.rot) ? 8192 : 0);
         ps.push([pl.slot, r2(p.x), r2(p.y), r2(p.z), r2(p.face), fl, p.carried, pl.bank, pl.stars, pl.rage]);
       }
       const out = this.out;

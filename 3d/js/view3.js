@@ -22,7 +22,7 @@ const View3 = (() => {
 
   function toon(color, opts) {
     const key = color + (opts ? JSON.stringify(opts) : '');
-    if (!mats.has(key)) mats.set(key, new T.MeshToonMaterial(Object.assign({ color, gradientMap: toonGrad }, opts || {})));
+    if (!mats.has(key)) mats.set(key, new T.MeshStandardMaterial(Object.assign({ color, roughness: 0.58, metalness: 0 }, opts || {})));
     return mats.get(key);
   }
   function mesh(geo, mat, x, y, z, parent) {
@@ -32,12 +32,7 @@ const View3 = (() => {
     return m;
   }
   // Inverted-hull outline: a slightly bigger black copy drawn inside out.
-  function outline(m, s) {
-    const o = new T.Mesh(m.geometry, outlineMat);
-    o.scale.setScalar(s || 1.07);
-    m.add(o);
-    return m;
-  }
+  function outline(m) { return m; } // (outlines removed: they drew black seams)
   function canvasTex(w, h, draw) {
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
@@ -56,6 +51,8 @@ const View3 = (() => {
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = T.PCFShadowMap;
+    renderer.toneMapping = T.NeutralToneMapping; // keeps colours saturated
+    renderer.toneMappingExposure = 1.0;
     scene = new T.Scene();
     scene.fog = new T.Fog(0xd8f1ff, 60, 140);
     camera = new T.PerspectiveCamera(38, 16 / 9, 0.5, 300);
@@ -68,13 +65,18 @@ const View3 = (() => {
     toonGrad.needsUpdate = true;
     outlineMat = new T.MeshBasicMaterial({ color: 0x1a1030, side: T.BackSide });
 
-    scene.add(new T.HemisphereLight(0xffffff, 0x8a7aa8, 1.4));
-    const sun = new T.DirectionalLight(0xffffff, 2.2);
+    scene.add(new T.HemisphereLight(0xeaf4ff, 0x8f7fa0, 1.7));
+    const rimLight = new T.DirectionalLight(0xbfd8ff, 0.9);
+    rimLight.position.set(10, 12, -24);
+    scene.add(rimLight);
+    const sun = new T.DirectionalLight(0xfff1dc, 2.1);
     sun.position.set(-10, 30, 12);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 5, far: 70 });
-    sun.shadow.bias = -0.0008;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.03;
+    sun.shadow.radius = 3;
     scene.add(sun);
 
     // Sky dome with a vertical gradient, and some clouds drifting around below the arena.
@@ -149,7 +151,7 @@ const View3 = (() => {
 
   function topDisc(tex, holeR) {
     const geo = holeR ? new T.RingGeometry(holeR, S.R, 96, 4) : new T.CircleGeometry(S.R, 96);
-    const m = new T.Mesh(geo, new T.MeshToonMaterial({ map: tex, gradientMap: toonGrad }));
+    const m = new T.Mesh(geo, new T.MeshStandardMaterial({ map: tex, roughness: 0.75 }));
     m.rotation.x = -Math.PI / 2;
     m.userData.cast = false;
     return m;
@@ -336,8 +338,8 @@ const View3 = (() => {
         for (const p of pig.parts) p.material = m;
         pig.zone.material.color.setHex(o ? want : 0xffffff);
         pig.zoneFill.material.color.setHex(o ? want : 0xffffff);
-        pig.zone.material.opacity = o ? 0.7 : 0.2;
-        pig.zoneFill.material.opacity = o ? 0.14 : 0.04;
+        pig.zone.material.opacity = o ? 0.55 : 0.2;
+        pig.zoneFill.material.opacity = o ? 0.12 : 0.04;
       }
       const grow = o ? Math.min(0.45, o.bank / 3000) : 0;
       if (pig.squash > 0) pig.squash = Math.max(0, pig.squash - dt * 3);
@@ -346,6 +348,7 @@ const View3 = (() => {
       pig.body.position.y = o ? 0 : 0;
       pig.body.rotation.z = o ? 0 : Math.sin(now * 0.001 + i) * 0.03;
       pig.shield.visible = !!(o && o.lock);
+      if (o) { pig.zone.material.opacity = o.home ? 0.75 + Math.sin(now * 0.012) * 0.2 : 0.55; pig.zoneFill.material.opacity = o.home ? 0.26 : 0.12; }
       if (pig.shield.visible) pig.shield.material.opacity = 0.22 + Math.sin(now * 0.008) * 0.08;
     }
     spin.rotation.y = -rot; // three.js rotates +y counter-clockwise seen from above; our sim rotates the other way
@@ -495,10 +498,12 @@ const View3 = (() => {
       else e.position.set(Math.sin(now * 0.003 + slot) * 0.03, -0.02 + Math.sin(m.walk * 0.5) * 0.02, 0.17);
     }
     // Glove
-    m.glove.visible = !!(d.fl & 4);
+    m.glove.visible = !!(d.fl & 4) || !!(d.fl & 8192 && !(d.fl & 2));
+    m.glove.scale.setScalar(d.fl & 4 ? 1 : 0.55);
     if (m.glove.visible) {
-      m.glove.position.set(0, 0.08, 0.2);
-      const big = d.fl & (1024 | 4096) ? 1.6 : 1;
+      // At home the glove pokes out of the mouth, ready; on a punch it shoots out.
+      m.glove.position.set(0, 0.08, d.fl & 4 ? 0.2 : -0.35);
+      const big = d.fl & (1024 | 4096) ? 1.6 : d.fl & 8192 ? 1.9 : 1;
       m.fist.scale.set(big, big * 0.9, big * 1.1);
     }
     m.stars.visible = !!stunned;
@@ -548,7 +553,7 @@ const View3 = (() => {
       toon(0xffc21a, { emissive: 0x553300 }),
       toon(0x55e0ff, { emissive: 0x0a4455 }),
       toon(0x3a3f4b),
-      new T.MeshToonMaterial({ map: boxTex, gradientMap: toonGrad }),
+      new T.MeshStandardMaterial({ map: boxTex, roughness: 0.5 }),
       toon(0xffd23f, { emissive: 0x7a4a00 }),
     ];
     inst.t = geos.map((g, i) => {
@@ -644,7 +649,8 @@ const View3 = (() => {
     partPos = new Float32Array(N * 3); partCol = new Float32Array(N * 3);
     geo.setAttribute('position', new T.BufferAttribute(partPos, 3));
     geo.setAttribute('color', new T.BufferAttribute(partCol, 3));
-    parts = new T.Points(geo, new T.PointsMaterial({ size: 0.28, vertexColors: true, sizeAttenuation: true }));
+    const dot = canvasTex(32, 32, (c) => { const g = c.createRadialGradient(16, 16, 0, 16, 16, 15); g.addColorStop(0, '#fff'); g.addColorStop(0.6, '#fff'); g.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 32, 32); });
+    parts = new T.Points(geo, new T.PointsMaterial({ size: 0.36, vertexColors: true, sizeAttenuation: true, map: dot, transparent: true, alphaTest: 0.25, depthWrite: false }));
     parts.frustumCulled = false;
     scene.add(parts);
     for (let i = 0; i < N; i++) { partLife.push(0); partVel.push([0, 0, 0, 0]); partPos[i * 3 + 1] = -999; }

@@ -199,6 +199,12 @@ const Shared3 = (() => {
     }
   }
 
+  // Standing inside your own pig's circle: your home turf.
+  function atHome(p, slot, rot) {
+    const b = bankPos(slot, rot);
+    return Math.hypot(p.x - b[0], p.z - b[1]) < BANK_ZONE && p.y < 1;
+  }
+
   // Can a player standing at p reach item it? `reach` grows while sucking or magnetised.
   function canReach(p, it, reach) {
     const dx = it.x - p.x, dz = it.z - p.z;
@@ -208,6 +214,6 @@ const Shared3 = (() => {
   return {
     DT, R, WALL, PR, BANK_R, BANK_OBS, BANK_ZONE, CAP, LEFT, RIGHT, UP, DOWN, JUMP, PUNCH, SPIT, SUCK,
     LEVELS, ITEM_DEF, T_ANVIL, T_BOX, T_JACK, bankMult, typeForValue, bankAngle, bankPos, spawnPos, groundAt, rotate,
-    newPlayerState, stepPlayer, stepItem, canReach,
+    newPlayerState, stepPlayer, stepItem, canReach, atHome,
   };
 })();

@@ -79,6 +79,7 @@
   .pigtag { position: absolute; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; font-size: 22px; color: var(--gold); line-height: 1; }
   .pigtag .n { font-size: 13px; color: #fff; }
   .float { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font-size: 26px; }
+  #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(26,16,48,.32) 100%); }
   #flash { position: fixed; inset: 0; background: var(--red); opacity: 0; pointer-events: none; }
   #roombtn { position: fixed; bottom: 12px; right: 12px; font-size: 15px; padding: 8px 12px; display: none; pointer-events: auto; }
 
@@ -111,6 +112,7 @@
 
 <div id="labels" class="layer"></div>
 <div id="floats" class="layer"></div>
+<div id="vignette"></div>
 <div id="flash"></div>
 
 <div id="hud" class="layer">
@@ -146,7 +148,7 @@
     <b>WASD</b> MOVE &nbsp; <b>SPACE</b> JUMP &nbsp; <b>J / CLICK</b> PUNCH &nbsp; <b>K / RIGHT CLICK</b> SPIT A COIN &nbsp; <b>HOLD L / SHIFT</b> SUCK<br>
     EAT FALLING MONEY. BANK IT AT <b>YOUR PIG</b>: BIGGER LOADS BANK AT <b>x1.5, x2, x2.5</b>.<br>
     NO WALLS: <b>PUNCH PEOPLE OFF THE EDGE</b> TO GRAB A QUARTER OF THEIR MOUTH. THE FULLER THEY ARE, THE FURTHER THEY FLY.<br>
-    GET HIT 3 TIMES AND YOUR <b>REVENGE GLOVE</b> TAKES EVERYTHING. SUCK OTHER PIGS TO ROB THEM.<br>
+    INSIDE <b>YOUR PIG'S CIRCLE</b> YOUR FIST IS HUGE. GET HIT 3 TIMES AND YOUR <b>REVENGE GLOVE</b> TAKES EVERYTHING.<br>
     3 LEVELS, 2 MINUTES EACH. RICHEST PIG GETS A STAR. MOST STARS WINS.
   </div>
   <a id="twod" class="ol" href="../">&larr; PLAY THE 2D ONE</a>
@@ -183,7 +185,7 @@
   import * as THREE from 'three';
   window.THREE = THREE;
   // Bump BUILD on every release: it busts the browser cache for the scripts below.
-  const BUILD = 3;
+  const BUILD = 4;
   document.getElementById('build').textContent = 'BUILD ' + BUILD;
   for (const f of ['../js/peerjs.min.js', '../js/net.js', '../js/audio.js', 'js/shared3.js', 'js/sim3.js', 'js/view3.js', 'js/game3.js']) {
     const el = document.createElement('script');

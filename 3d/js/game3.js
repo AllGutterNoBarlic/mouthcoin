@@ -5,7 +5,7 @@
   const EV = Sim3.EV, IT = Sim3.ITEMS;
   const $ = (id) => document.getElementById(id);
   const CSS = V.CSS;
-  Net.setup({ id: 'mouthcoin3d', proto: 3, Room: Sim3.Room });
+  Net.setup({ id: 'mouthcoin3d', proto: 4, Room: Sim3.Room });
 
   const WORDS = ['POW!', 'BONK!', 'OOF!', 'YOINK!', 'SLAP!', 'WHAM!', 'RUDE!', 'THWACK!', 'BOING!', 'EAT IT!', 'SPLAT!', 'BAM!'];
   const EVN = {
@@ -168,6 +168,7 @@
     items.clear();
     phase = m.ph; timeLeft = m.tl; round = m.rd; lv = m.lv; rot = 0;
     V.level(lv);
+    Sfx.setStyle(lv);
     me = S.newPlayerState(mySlot, 0);
     prev = [me.x, me.y, me.z]; err = [0, 0, 0];
     pending = []; seq = 0; snaps = []; latest = new Map(); tOffset = null;
@@ -189,6 +190,7 @@
   function onRound(m) {
     round = m.rd; lv = m.lv;
     V.level(lv);
+    Sfx.setStyle(lv);
     items.clear();
     showResults(null);
     lastCount = -1;
@@ -232,7 +234,7 @@
     switch (a[0]) {
       case 'h': {
         const [, by, to, x, y, z, drop, flags] = a;
-        const mine = isMe(by) || isMe(to), mega = flags & 1, bounty = flags & 2, bully = flags & 4, revenge = flags & 8;
+        const mine = isMe(by) || isMe(to), mega = flags & 1, bounty = flags & 2, bully = flags & 4, revenge = flags & 8, homeHit = flags & 16;
         Sfx.hit(mine ? 1 : 0.45);
         if (mega) Sfx.bonk(mine ? 1 : 0.5);
         V.addShake(mine ? (mega ? 1.1 : 0.6) : 0.15);
@@ -241,6 +243,7 @@
         floatText(mega ? 'MEGA ' + WORDS[(Math.random() * WORDS.length) | 0] : WORDS[(Math.random() * WORDS.length) | 0], x, y + 1.6, z, '#fff', mega ? 44 : 32, 0.8);
         if (drop > 0) floatText('-$' + drop, x, y + 0.6, z, '#ff4d5a', 22, 1);
         if (bounty && drop > 0) floatText('BOUNTY!', x, y + 2.4, z, '#ffd23f', 22, 1);
+        if (homeHit && !mega) { floatText('HOME RUN!', x, y + 2.6, z, '#ffd23f', 34, 1.1); V.addShake(mine ? 0.9 : 0.25); }
         if (bully) floatText('BULLY BLOCK: $0', x, y + 0.6, z, '#c9c3d6', 20, 1.1);
         if (revenge) { floatText('REVENGE!', x, y + 3.2, z, '#ff2a3a', 40, 1.2); pushFeed(nm(by) + ' GOT REVENGE ON ' + nm(to) + (drop ? ' (+$' + drop + ')' : ''), CSS[by]); }
         if (isMe(to)) { flash(); gain = 0; combo = 0; }
@@ -356,7 +359,7 @@
     const tm = m.k * TICK_MS, sample = tm - lastSnapAt;
     if (tOffset === null || Math.abs(sample - tOffset) > 300) tOffset = sample;
     else tOffset += (sample - tOffset) * 0.05;
-    if (m.lv !== lv) { lv = m.lv; V.level(lv); }
+    if (m.lv !== lv) { lv = m.lv; V.level(lv); Sfx.setStyle(lv); }
     round = m.rd; phase = m.ph; timeLeft = m.tl; intro = m.it;
     evId = m.ev ? m.ev[0] : 0; evT = m.ev ? m.ev[1] : 0;
     frenzy = !!m.fz; flush = !!m.fl;
@@ -607,7 +610,11 @@
   let lastFrame = 0, freezeUntil = 0;
   function render(alpha, dt) {
     const owners = new Map();
-    for (const [slot] of roster) { const p = latest.get(slot); owners.set(slot, { bank: p ? p.bank : 0, lock: p ? !!(p.fl & 128) : false }); }
+    for (const [slot] of roster) {
+      const p = latest.get(slot);
+      const home = slot === mySlot && me ? S.atHome(me, mySlot, rot) : !!(p && p.fl & 8192);
+      owners.set(slot, { bank: p ? p.bank : 0, lock: p ? !!(p.fl & 128) : false, home });
+    }
     V.updatePigs(inGame ? rot : 0, inGame ? owners : new Map(), now, dt);
     V.updateItems(items, now, inGame ? lv : 0);
     const lead = leaderSlot();
@@ -618,7 +625,8 @@
         let d;
         if (slot === mySlot && me) {
           const sm = latest.get(mySlot);
-          const fl = (me.grounded ? 1 : 0) | (me.stun > 0 ? 2 : 0) | (me.punchT > 0 ? 4 : 0) | (me.inv > 0 ? 8 : 0) | (me.suck ? 32 : 0) | (sm ? sm.fl & ~(1 | 2 | 4 | 8 | 32) : 0);
+          const fl = (me.grounded ? 1 : 0) | (me.stun > 0 ? 2 : 0) | (me.punchT > 0 ? 4 : 0) | (me.inv > 0 ? 8 : 0) | (me.suck ? 32 : 0) |
+            (S.atHome(me, mySlot, rot) ? 8192 : 0) | (sm ? sm.fl & ~(1 | 2 | 4 | 8 | 32 | 8192) : 0);
           d = { x: prev[0] + (me.x - prev[0]) * alpha + err[0], y: prev[1] + (me.y - prev[1]) * alpha + err[1], z: prev[2] + (me.z - prev[2]) * alpha + err[2], face: me.face, fl, carried: me.carried };
           focus = [d.x, d.z];
         } else d = remote(slot, rt);
@@ -705,6 +713,7 @@
     if (fl & 512) buffs.push('GOLDEN MOUTH');
     if (fl & 1024) buffs.push('MEGA GLOVE');
     if (fl & 2048) buffs.push('TURBO');
+    if (me && S.atHome(me, mySlot, rot)) buffs.push('<span style="color:#ffd23f">HOME TURF: BIG FIST</span>');
     const rage = mine ? mine.rage : 0;
     if (fl & 4096) buffs.push('<span style="color:#ff2a3a">REVENGE GLOVE READY</span>');
     else if (rage > 0) buffs.push('REVENGE ' + '&#9679;'.repeat(rage) + '&#9675;'.repeat(3 - rage));
@@ -731,7 +740,8 @@
       const b = V.pigWorld(mySlot, rot), atOwn = Math.hypot(me.x - b[0], me.z - b[1]) < S.BANK_ZONE;
       let atOther = -1;
       for (let i = 0; i < 8; i++) { if (i === mySlot || !roster.has(i)) continue; const p = V.pigWorld(i, rot); if (Math.hypot(me.x - p[0], me.z - p[1]) < S.BANK_ZONE) atOther = i; }
-      if (atOther >= 0 && !(fl & 64)) hint = 'HOLD <b>L / SHIFT</b> TO SUCK ' + esc(nm(atOther)) + "'S PIG";
+      if (atOther >= 0 && !(fl & 64)) hint = 'HOLD <b>L / SHIFT</b> TO SUCK ' + esc(nm(atOther)) + "'S PIG. CAREFUL: IT'S THEIR HOME TURF";
+      else if (atOwn && carried === 0) hint = '<b>HOME TURF</b>: YOUR PUNCHES ARE HUGE HERE. DEFEND YOUR PIG.';
       else if (fl & 64) hint = 'SLURRRRP...';
       else if (fl & 4096) hint = '<b>REVENGE GLOVE</b>: PUNCH SOMEONE FAT FOR EVERYTHING THEY CARRY';
       else if (carried > 0 && !atOwn && carried < S.CAP) { const nx = carried >= 100 ? [150, 2.5] : carried >= 50 ? [100, 2] : [50, 1.5]; hint = (bm > 1 ? 'BANK NOW FOR <b>x' + bm + '</b>, OR ' : '') + 'GET TO $' + nx[0] + ' FOR <b>x' + nx[1] + '</b>'; }
