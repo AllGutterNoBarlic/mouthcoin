@@ -68,6 +68,7 @@ const Sim3 = (() => {
       this.eventDone = false;
       this.frenzy = false;
       this.boxT = 6 + Math.random() * 4;
+      this.jackT = 14 + Math.random() * 8;
       this.flushT = 0;
       this.flushAt = ROUND_TIME - 22;
       this.results = null;
@@ -86,7 +87,9 @@ const Sim3 = (() => {
       pl.s.ls = (pl.bits & S.SPIT) !== 0;
       pl.bank = 0;
       pl.st = freshStats();
-      pl.magnet = 0; pl.golden = 0; pl.mega = 0; pl.lock = 0;
+      pl.magnet = 0; pl.golden = 0; pl.mega = 0; pl.lock = 0; pl.rage = 0;
+      pl.hist = []; for (let i = 0; i < 16; i++) pl.hist.push([pl.s.x, pl.s.y, pl.s.z]);
+      pl.hitBy = -1; pl.hitAt = -1e9; pl.depMult = 0; pl.depFrac = 0; pl.depLoad = 0;
       pl.depT = 0; pl.depAcc = 0; pl.dep = false; pl.suckT = 0; pl.sipAcc = 0; pl.sip = -1; pl.alarmT = 0;
     }
 
@@ -161,7 +164,7 @@ const Sim3 = (() => {
       const pl = {
         slot, name, conn, bot: !conn, wins: res ? res.wins : 0, stars: res ? res.stars : 0, total: res ? res.total : 0,
         q: [], bits: 0, ack: 0, lastSeq: 0, tokens: 0, starve: 0, heard: this.tick,
-        ai: { cd: 0, tx: 0, tz: 0, mode: 0, modeT: 0, greed: 40 + Math.random() * 90, aggro: 0.05 + Math.random() * 0.1, jcd: 0, stuck: 0, lx: 0, lz: 0 },
+        ai: { cd: 0, tx: 0, tz: 0, mode: 0, modeT: 0, greed: 40 + Math.random() * 90, aggro: 0.012 + Math.random() * 0.03, jcd: 0, stuck: 0, lx: 0, lz: 0 },
       };
       this.resetPlayer(pl);
       if (res) pl.bank = res.bank;
@@ -267,7 +270,7 @@ const Sim3 = (() => {
     }
 
     spawnRain(mult) {
-      this.spawnAcc += (3 + 1.0 * this.players.size) * mult * DT;
+      this.spawnAcc += (1.8 + 0.6 * this.players.size) * mult * DT;
       while (this.spawnAcc >= 1) {
         this.spawnAcc--;
         if (this.items.size >= 260) continue;
@@ -277,6 +280,12 @@ const Sim3 = (() => {
         const r = Math.random();
         const t = r < 0.6 ? 0 : r < 0.86 ? 1 : r < 0.97 ? 2 : 3;
         this.addItem(t, p[0], 16 + Math.random() * 4, p[1], 0, -2, 0, S.ITEM_DEF[t].val, 0, 0);
+      }
+      if ((this.jackT -= DT) <= 0) {
+        this.jackT = 22 + Math.random() * 8;
+        const p = this.randomSpot(1.5);
+        this.addItem(S.T_JACK, p[0], 20, p[1], 0, 0, 0, 100, 0, 0);
+        this.out.fx.push(['j', r2(p[0]), r2(p[1])]);
       }
       if ((this.boxT -= DT) <= 0) {
         this.boxT = 9 + Math.random() * 5;
@@ -306,7 +315,7 @@ const Sim3 = (() => {
           }
           continue;
         }
-        if (it.rest && it.restT > 10) { this.killItem(it, -1); continue; }
+        if (it.rest && it.restT > (it.t === S.T_JACK ? 15 : 10)) { this.killItem(it, -1); continue; }
         if (it.b === 2) { this.spitHit(it); if (!this.items.has(it.id)) continue; }
         if (it.arm > 0) continue;
         let best = null, bd = 1e9;
@@ -342,6 +351,7 @@ const Sim3 = (() => {
         p.carried -= drop;
         p.stun = 0.3; p.inv = 0.5; p.vx = nx * 8; p.vz = nz * 8; p.vy = 4; p.grounded = false;
         pl.suckT = 0; pl.st.lost += drop;
+        if (pl.rage < 3 && ++pl.rage === 3) this.out.fx.push(['r', pl.slot]);
         const by = this.players.get(it.o);
         if (by) by.st.hits++;
         this.killItem(it, -1);
@@ -374,28 +384,58 @@ const Sim3 = (() => {
       if (ev & 16) this.flushed(pl);
     }
 
+    // Where o was `ago` ticks back (for judging a human's punch against what they saw).
+    past(o, ago) { return o.hist[((this.tick - ago) % 16 + 16) % 16]; }
+
     punch(pl) {
-      const p = pl.s, fx = Math.sin(p.face), fz = Math.cos(p.face);
+      const p = pl.s;
       const lead = this.leader();
+      // A human sees everyone else ~100ms in the past, so also test those positions.
+      const lags = pl.bot ? [0] : [0, 4, 7, 10];
+      const REACH = 2.65;
+      const targets = [];
       for (const o of this.players.values()) {
         if (o === pl) continue;
         const q = o.s;
         if (q.inv > 0 || q.fell) continue;
-        const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
-        if (d > 2.1 || Math.abs(q.y - p.y) > 1.6) continue;
-        if (d > 0.4 && (dx * fx + dz * fz) / d < 0.35) continue; // must be roughly in front
-        const mega = pl.mega > 0, bounty = lead === o;
-        const drop = this.phase === 0 ? Math.ceil(q.carried * (mega ? 1 : bounty ? 0.5 : 0.35)) : 0;
+        let best = null;
+        for (const lag of lags) {
+          const h = lag ? this.past(o, lag) : [q.x, q.y, q.z];
+          const dx = h[0] - p.x, dz = h[2] - p.z, d = Math.hypot(dx, dz);
+          if (d > REACH || Math.abs(h[1] - p.y) > 1.8) continue;
+          const dot = d > 0.4 ? (dx * Math.sin(p.face) + dz * Math.cos(p.face)) / d : 1;
+          if (dot < 0.05) continue; // somewhere in front: a wide ~85 degree cone
+          if (!best || d < best.d) best = { d, dx, dz };
+        }
+        if (best) targets.push([o, best]);
+      }
+      if (!targets.length) return;
+      // Aim assist: the glove swings toward the closest target.
+      targets.sort((x, y) => x[1].d - y[1].d);
+      const t0 = targets[0][1];
+      if (t0.d > 0.3) p.face = Math.atan2(t0.dx, t0.dz);
+      const fx = Math.sin(p.face), fz = Math.cos(p.face);
+      const revenge = pl.rage >= 3;
+      let used = false;
+      for (const [o] of targets) {
+        const q = o.s;
+        const mega = pl.mega > 0 || revenge, bounty = lead === o;
+        // Bully block: the same attacker gets no money from you twice within 4 seconds.
+        const bully = o.hitBy === pl.slot && this.tick - o.hitAt < 240 && !mega;
+        const drop = this.phase === 0 && !bully ? Math.ceil(q.carried * (mega ? 1 : bounty ? 0.5 : 0.35)) : 0;
         const k = mega ? 19 : 11;
         q.carried -= drop;
-        q.stun = mega ? 1.1 : 0.7; q.inv = 1.0; q.punchT = 0;
+        q.stun = mega ? 1.1 : 0.7; q.inv = 1.4; q.punchT = 0;
         q.vx = fx * k; q.vz = fz * k; q.vy = mega ? 9 : 6; q.grounded = false;
         o.suckT = 0;
-        if (mega) pl.mega--;
+        o.hitBy = pl.slot; o.hitAt = this.tick;
+        if (o.rage < 3 && ++o.rage === 3) this.out.fx.push(['r', o.slot]);
+        used = used || mega;
         this.burst(q.x, q.y + 1, q.z, drop, fx, fz, 1);
         pl.st.hits++; o.st.lost += drop;
-        this.out.fx.push(['h', pl.slot, o.slot, r2(q.x), r2(q.y + 1), r2(q.z), drop, (mega ? 1 : 0) | (bounty ? 2 : 0)]);
+        this.out.fx.push(['h', pl.slot, o.slot, r2(q.x), r2(q.y + 1), r2(q.z), drop, (mega ? 1 : 0) | (bounty ? 2 : 0) | (bully ? 4 : 0) | (revenge ? 8 : 0)]);
       }
+      if (used) { if (revenge) pl.rage = 0; else pl.mega--; }
     }
 
     spit(pl) {
@@ -423,19 +463,26 @@ const Sim3 = (() => {
         if (pl.alarmT > 0) pl.alarmT -= DT;
         pl.dep = false;
         pl.sip = -1;
-        if (!p.grounded || p.stun > 0 || p.fell) { pl.depT = 0; pl.suckT = 0; continue; }
+        if (!p.grounded || p.stun > 0 || p.fell) { this.endDeposit(pl); pl.depT = 0; pl.suckT = 0; continue; }
         let at = -1, bd = 1e9;
         for (let i = 0; i < 8; i++) {
           const b = S.bankPos(i, this.rot), d = Math.hypot(p.x - b[0], p.z - b[1]);
           if (d < S.BANK_ZONE && d < bd) { bd = d; at = i; }
         }
         if (at === pl.slot && p.carried > 0) {
+          if (!pl.depMult) { pl.depMult = S.bankMult(p.carried); pl.depLoad = 0; pl.depFrac = 0; } // locked in when you arrive
           pl.depT += DT;
-          pl.depAcc += (60 + Math.min(1, pl.depT / 1.2) * 260) * DT;
+          pl.depAcc += (70 + Math.min(1, pl.depT / 1.2) * 280) * DT;
           const n = Math.min(p.carried, Math.floor(pl.depAcc));
-          if (n > 0) { pl.depAcc -= n; p.carried -= n; pl.bank += n; }
+          if (n > 0) {
+            pl.depAcc -= n; p.carried -= n;
+            pl.depFrac += n * pl.depMult;
+            const add = Math.floor(pl.depFrac);
+            pl.depFrac -= add; pl.bank += add; pl.depLoad += n;
+          }
           pl.dep = true;
-        } else { pl.depT = 0; pl.depAcc = 0; }
+          if (p.carried === 0) this.endDeposit(pl);
+        } else { this.endDeposit(pl); pl.depT = 0; pl.depAcc = 0; }
         const owner = at >= 0 && at !== pl.slot ? this.players.get(at) : null;
         if (p.suck && owner && owner.bank > 0 && owner.lock <= 0 && (pl.golden > 0 || p.carried < S.CAP)) {
           pl.suckT += DT;
@@ -449,6 +496,12 @@ const Sim3 = (() => {
           }
         } else { pl.suckT = 0; pl.sipAcc = 0; }
       }
+    }
+
+    endDeposit(pl) {
+      if (!pl.depMult) return;
+      if (pl.depMult > 1 && pl.depLoad >= 10) this.out.fx.push(['m', pl.slot, pl.depMult, pl.depLoad, Math.floor(pl.depLoad * pl.depMult)]);
+      pl.depMult = 0; pl.depLoad = 0; pl.depFrac = 0;
     }
 
     // Mystery box: what you get depends on how badly you're doing (Mario Kart rules).
@@ -517,7 +570,7 @@ const Sim3 = (() => {
           for (const it of this.items.values()) {
             if (it.t === S.T_ANVIL || it.b === 2 || it.y > 6) continue;
             const d = Math.hypot(it.x - p.x, it.z - p.z) + Math.max(0, it.y - 1) * 2;
-            const sc = (it.t === S.T_BOX ? 60 : it.v + 3) / (d + 4);
+            const sc = (it.t === S.T_BOX ? 60 : it.v + 3) / (d + 4) * (it.t === S.T_JACK && p.carried > S.CAP - 100 ? 0 : 1);
             if (sc > bs) { bs = sc; best = it; }
           }
           if (best) { ai.tx = best.x; ai.tz = best.z; ai.ty = best.y; }
@@ -548,11 +601,12 @@ const Sim3 = (() => {
         for (const o of this.players.values()) {
           if (o === pl || o.s.inv > 0) continue;
           const ox = o.s.x - p.x, oz = o.s.z - p.z, od = Math.hypot(ox, oz);
-          if (p.punchCd <= 0 && od < 2 && Math.random() < ai.aggro) {
+          const worth = o.s.carried >= 12 || pl.rage >= 3;
+          if (p.punchCd <= 0 && od < 2.3 && worth && !(o.hitBy === pl.slot && this.tick - o.hitAt < 240) && Math.random() < ai.aggro * (o.s.carried >= 60 ? 3 : 1)) {
             bits = (bits & ~15) | (ox > 0.4 ? S.RIGHT : ox < -0.4 ? S.LEFT : 0) | (oz > 0.4 ? S.DOWN : oz < -0.4 ? S.UP : 0) | S.PUNCH;
             break;
           }
-          if (p.spitCd <= 0 && p.carried > 8 && od < 9 && od > 3 && (ox * fx + oz * fz) / od > 0.95 && Math.random() < 0.03) { bits |= S.SPIT; break; }
+          if (p.spitCd <= 0 && p.carried > 8 && o.s.carried >= 25 && od < 9 && od > 3 && (ox * fx + oz * fz) / od > 0.95 && Math.random() < 0.006) { bits |= S.SPIT; break; }
         }
       }
       return bits;
@@ -597,6 +651,7 @@ const Sim3 = (() => {
         if (pl.bot) this.stepPlayer(pl, this.botThink(pl), env);
         else this.humanTick(pl, env);
       }
+      for (const pl of this.players.values()) { const h = pl.hist[this.tick % 16]; h[0] = pl.s.x; h[1] = pl.s.y; h[2] = pl.s.z; }
       if (this.tick % 60 === 0) this.housekeeping();
       if (this.phase === 0) {
         if (this.intro > 0) this.intro -= DT;
@@ -625,8 +680,8 @@ const Sim3 = (() => {
         const p = pl.s;
         const fl = (p.grounded ? 1 : 0) | (p.stun > 0 ? 2 : 0) | (p.punchT > 0 ? 4 : 0) | (p.inv > 0 ? 8 : 0) | (pl.dep ? 16 : 0) |
           (p.suck ? 32 : 0) | (pl.sip >= 0 ? 64 : 0) | (pl.lock > 0 ? 128 : 0) | (pl.magnet > 0 ? 256 : 0) | (pl.golden > 0 ? 512 : 0) |
-          (pl.mega > 0 ? 1024 : 0) | (p.turbo > 0 ? 2048 : 0);
-        ps.push([pl.slot, r2(p.x), r2(p.y), r2(p.z), r2(p.face), fl, p.carried, pl.bank, pl.stars]);
+          (pl.mega > 0 ? 1024 : 0) | (p.turbo > 0 ? 2048 : 0) | (pl.rage >= 3 ? 4096 : 0);
+        ps.push([pl.slot, r2(p.x), r2(p.y), r2(p.z), r2(p.face), fl, p.carried, pl.bank, pl.stars, pl.rage]);
       }
       const out = this.out;
       this.out = { sp: [], rm: [], fx: [] };

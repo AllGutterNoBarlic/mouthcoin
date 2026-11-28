@@ -5,7 +5,7 @@
   const EV = Sim3.EV, IT = Sim3.ITEMS;
   const $ = (id) => document.getElementById(id);
   const CSS = V.CSS;
-  Net.setup({ id: 'mouthcoin3d', proto: 1, Room: Sim3.Room });
+  Net.setup({ id: 'mouthcoin3d', proto: 2, Room: Sim3.Room });
 
   const WORDS = ['POW!', 'BONK!', 'OOF!', 'YOINK!', 'SLAP!', 'WHAM!', 'RUDE!', 'THWACK!', 'BOING!', 'EAT IT!', 'SPLAT!', 'BAM!'];
   const EVN = {
@@ -232,7 +232,7 @@
     switch (a[0]) {
       case 'h': {
         const [, by, to, x, y, z, drop, flags] = a;
-        const mine = isMe(by) || isMe(to), mega = flags & 1, bounty = flags & 2;
+        const mine = isMe(by) || isMe(to), mega = flags & 1, bounty = flags & 2, bully = flags & 4, revenge = flags & 8;
         Sfx.hit(mine ? 1 : 0.45);
         if (mega) Sfx.bonk(mine ? 1 : 0.5);
         V.addShake(mine ? (mega ? 1.1 : 0.6) : 0.15);
@@ -241,6 +241,8 @@
         floatText(mega ? 'MEGA ' + WORDS[(Math.random() * WORDS.length) | 0] : WORDS[(Math.random() * WORDS.length) | 0], x, y + 1.6, z, '#fff', mega ? 44 : 32, 0.8);
         if (drop > 0) floatText('-$' + drop, x, y + 0.6, z, '#ff4d5a', 22, 1);
         if (bounty && drop > 0) floatText('BOUNTY!', x, y + 2.4, z, '#ffd23f', 22, 1);
+        if (bully) floatText('BULLY BLOCK: $0', x, y + 0.6, z, '#c9c3d6', 20, 1.1);
+        if (revenge) { floatText('REVENGE!', x, y + 3.2, z, '#ff2a3a', 40, 1.2); pushFeed(nm(by) + ' GOT REVENGE ON ' + nm(to) + (drop ? ' (+$' + drop + ')' : ''), CSS[by]); }
         if (isMe(to)) { flash(); gain = 0; combo = 0; }
         if (drop >= 15) pushFeed(nm(by) + ' PUNCHED $' + drop + ' OUT OF ' + nm(to), CSS[by]);
         break;
@@ -283,6 +285,25 @@
         break;
       }
       case 'x': onItem(a); break;
+      case 'r': {
+        const p = pos3(a[1]);
+        floatText('REVENGE GLOVE!', p[0], p[1] + 3.3, p[2], '#ff2a3a', 26, 1.4);
+        if (isMe(a[1])) { banner('REVENGE GLOVE READY!', 'YOUR NEXT PUNCH TAKES EVERYTHING THEY CARRY', '#ff2a3a', 3); Sfx.box(); }
+        break;
+      }
+      case 'm': {
+        const [, slot, mult, load, total] = a;
+        const b = V.pigWorld(slot, rot);
+        floatText('x' + mult + ' BANK BONUS! $' + load + ' > $' + total, b[0], 5.5, b[1], '#8dff7a', isMe(slot) ? 30 : 22, 1.8);
+        V.burst(b[0], 3, b[1], 10 + Math.round(mult * 8), 0x8dff7a, 6, 4, 0.7, 12);
+        V.bumpPig(slot);
+        if (isMe(slot)) Sfx.star(); else if (mult >= 2) pushFeed(nm(slot) + ' BANKED $' + load + ' AT x' + mult, CSS[slot]);
+        break;
+      }
+      case 'j':
+        banner('JACKPOT!', 'A $100 COIN IS FALLING. FOLLOW THE GOLD BEAM.', '#ffd23f', 3);
+        Sfx.event();
+        break;
       case 'e': {
         const e = EVN[a[1]];
         if (e) banner(e[0] + '!', e[1], a[1] === EV.FRENZY ? '#ff7fd0' : '#ffd23f', 3.2);
@@ -330,7 +351,7 @@
     frenzy = !!m.fz; flush = !!m.fl;
     const map = new Map();
     for (const a of m.p) {
-      const o = { x: a[1], y: a[2], z: a[3], face: a[4], fl: a[5], carried: a[6], bank: a[7], stars: a[8] };
+      const o = { x: a[1], y: a[2], z: a[3], face: a[4], fl: a[5], carried: a[6], bank: a[7], stars: a[8], rage: a[9] || 0 };
       map.set(a[0], o);
       const r = roster.get(a[0]);
       if (r) r.stars = o.stars;
@@ -437,21 +458,23 @@
     Space: S.JUMP, KeyJ: S.PUNCH, KeyZ: S.PUNCH, KeyK: S.SPIT, KeyX: S.SPIT, KeyL: S.SUCK, ShiftLeft: S.SUCK, ShiftRight: S.SUCK, KeyE: S.SUCK, KeyC: S.SUCK,
   };
   const keys = new Set();
-  let mouseBits = 0, touchBits = 0, stickBits = 0;
+  let mouseBits = 0, touchBits = 0, stickBits = 0, latched = 0;
+  const TAPS = S.JUMP | S.PUNCH | S.SPIT;
   addEventListener('keydown', (e) => {
     if (!inGame) return;
     if (e.code === 'Escape') { togglePause(); return; }
     if (pauseOpen) return;
-    if (KEYMAP[e.code]) { keys.add(e.code); e.preventDefault(); }
+    if (KEYMAP[e.code]) { keys.add(e.code); latched |= KEYMAP[e.code] & TAPS; e.preventDefault(); }
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => { keys.clear(); mouseBits = 0; touchBits = 0; stickBits = 0; });
   const cv = $('game');
-  cv.addEventListener('mousedown', (e) => { if (e.button === 0) mouseBits |= S.PUNCH; if (e.button === 2) mouseBits |= S.SPIT; });
+  cv.addEventListener('mousedown', (e) => { if (e.button === 0) { mouseBits |= S.PUNCH; latched |= S.PUNCH; } if (e.button === 2) { mouseBits |= S.SPIT; latched |= S.SPIT; } });
   addEventListener('mouseup', (e) => { if (e.button === 0) mouseBits &= ~S.PUNCH; if (e.button === 2) mouseBits &= ~S.SPIT; });
   addEventListener('contextmenu', (e) => { if (inGame) e.preventDefault(); });
   function inputBits() {
-    let b = mouseBits | touchBits | stickBits;
+    let b = mouseBits | touchBits | stickBits | latched;
+    latched = 0;
     for (const k of keys) b |= KEYMAP[k];
     if ((b & S.LEFT) && (b & S.RIGHT)) b &= ~(S.LEFT | S.RIGHT);
     if ((b & S.UP) && (b & S.DOWN)) b &= ~(S.UP | S.DOWN);
@@ -487,7 +510,7 @@
     stick.addEventListener('touchend', end); stick.addEventListener('touchcancel', end);
     for (const el of document.querySelectorAll('.tb')) {
       const bit = Number(el.dataset.k);
-      el.addEventListener('touchstart', (e) => { e.preventDefault(); touchBits |= bit; el.classList.add('on'); }, { passive: false });
+      el.addEventListener('touchstart', (e) => { e.preventDefault(); touchBits |= bit; latched |= bit & TAPS; el.classList.add('on'); }, { passive: false });
       const off = (e) => { e.preventDefault(); touchBits &= ~bit; el.classList.remove('on'); };
       el.addEventListener('touchend', off, { passive: false }); el.addEventListener('touchcancel', off, { passive: false });
     }
@@ -599,7 +622,8 @@
         tag.style.left = pt.x + 'px'; tag.style.top = pt.y + 'px';
         tag.className = 'tagname ol' + (slot === mySlot ? ' me' : '');
         const c = tag.firstChild, n = tag.lastChild;
-        const ctext = d.carried > 0 ? '$' + d.carried + (d.carried >= S.CAP ? ' FULL' : '') : '';
+        const mult = S.bankMult(d.carried);
+        const ctext = d.carried > 0 ? '$' + d.carried + (mult > 1 ? ' x' + mult : '') + (d.carried >= S.CAP ? ' FULL' : '') : '';
         if (c.textContent !== ctext) c.textContent = ctext;
         c.className = 'c' + (d.carried >= S.CAP ? ' full' : '');
         const ntext = nm(slot);
@@ -656,7 +680,8 @@
     else if (phase !== 0) c.textContent = '';
     const mine = latest.get(mySlot);
     const carried = me ? me.carried : 0, fl = mine ? mine.fl : 0;
-    const cs = '$' + carried;
+    const bm = S.bankMult(carried);
+    const cs = '$' + carried + (bm > 1 ? ' x' + bm : '');
     if ($('carried').textContent !== cs) $('carried').textContent = cs;
     $('capbar').firstChild.style.width = Math.min(100, (carried / S.CAP) * 100) + '%';
     $('capbar').className = 'bar' + (carried >= S.CAP && !(fl & 512) ? ' full' : '');
@@ -669,6 +694,9 @@
     if (fl & 512) buffs.push('GOLDEN MOUTH');
     if (fl & 1024) buffs.push('MEGA GLOVE');
     if (fl & 2048) buffs.push('TURBO');
+    const rage = mine ? mine.rage : 0;
+    if (fl & 4096) buffs.push('<span style="color:#ff2a3a">REVENGE GLOVE READY</span>');
+    else if (rage > 0) buffs.push('REVENGE ' + '&#9679;'.repeat(rage) + '&#9675;'.repeat(3 - rage));
     if (gain > 0) buffs.push('<span style="color:#8dff7a;font-size:24px">+$' + gain + '</span>');
     const bh = buffs.join('<br>');
     if ($('buffs').innerHTML !== bh) $('buffs').innerHTML = bh;
@@ -694,8 +722,9 @@
       for (let i = 0; i < 8; i++) { if (i === mySlot || !roster.has(i)) continue; const p = V.pigWorld(i, rot); if (Math.hypot(me.x - p[0], me.z - p[1]) < S.BANK_ZONE) atOther = i; }
       if (atOther >= 0 && !(fl & 64)) hint = 'HOLD <b>L / SHIFT</b> TO SUCK ' + esc(nm(atOther)) + "'S PIG";
       else if (fl & 64) hint = 'SLURRRRP...';
-      else if (carried >= S.CAP && !(fl & 512)) hint = 'MOUTH FULL! GO SPIT IT IN <b>YOUR PIG</b>';
-      else if (carried >= 60 && !atOwn) hint = 'YOU ARE CARRYING $' + carried + '. <b>BANK IT</b> BEFORE SOMEONE PUNCHES IT OUT OF YOU';
+      else if (fl & 4096) hint = '<b>REVENGE GLOVE</b>: PUNCH SOMEONE FAT FOR EVERYTHING THEY CARRY';
+      else if (carried > 0 && !atOwn && carried < S.CAP) { const nx = carried >= 100 ? [150, 2.5] : carried >= 50 ? [100, 2] : [50, 1.5]; hint = (bm > 1 ? 'BANK NOW FOR <b>x' + bm + '</b>, OR ' : '') + 'GET TO $' + nx[0] + ' FOR <b>x' + nx[1] + '</b>'; }
+      else if (carried >= S.CAP && !atOwn) hint = 'FULL MOUTH = <b>x2.5</b>. GET HOME ALIVE.';
       else if (hintT > 0) hint = '<b>WASD</b> MOVE &nbsp; <b>SPACE</b> JUMP &nbsp; <b>J</b> PUNCH &nbsp; <b>K</b> SPIT &nbsp; <b>HOLD L</b> SUCK';
     }
     if ($('hint').innerHTML !== hint) $('hint').innerHTML = hint;
@@ -800,7 +829,7 @@
     roster: [...roster].map((e) => e[0] + ':' + e[1].name + (e[1].bot ? '(bot)' : '') + ' $' + (latest.has(e[0]) ? latest.get(e[0]).bank : 0) + ' *' + e[1].stars),
     me: me && { x: +me.x.toFixed(2), y: +me.y.toFixed(2), z: +me.z.toFixed(2), carried: me.carried },
   });
-  window.MCkeys = (code, down) => { if (down) keys.add(code); else keys.delete(code); };
+  window.MCkeys = (code, down) => { if (down) { keys.add(code); latched |= (KEYMAP[code] || 0) & TAPS; } else keys.delete(code); };
 
   V.init(cv);
   V.level(0);

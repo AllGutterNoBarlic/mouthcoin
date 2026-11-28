@@ -31,8 +31,11 @@ const Shared3 = (() => {
     { g: 22, term: 13, val: 50 },
     { g: 40, term: 45, val: 0 },
     { g: 10, term: 2.4, val: 0 },
+    { g: 9, term: 3.4, val: 100 },
   ];
-  const T_ANVIL = 4, T_BOX = 5;
+  const T_ANVIL = 4, T_BOX = 5, T_JACK = 6;
+  // Bank bonus: the bigger the load you bring home in one trip, the more it's worth.
+  function bankMult(carried) { return carried >= CAP ? 2.5 : carried >= 100 ? 2 : carried >= 50 ? 1.5 : 1; }
 
   function typeForValue(v) { return v >= 50 ? 3 : v >= 20 ? 2 : v >= 5 ? 1 : 0; }
   function approach(v, t, d) { return v < t ? Math.min(v + d, t) : Math.max(v - d, t); }
@@ -205,7 +208,7 @@ const Shared3 = (() => {
 
   return {
     DT, R, WALL, PR, BANK_R, BANK_OBS, BANK_ZONE, CAP, LEFT, RIGHT, UP, DOWN, JUMP, PUNCH, SPIT, SUCK,
-    LEVELS, ITEM_DEF, T_ANVIL, T_BOX, typeForValue, bankAngle, bankPos, spawnPos, groundAt, rotate,
+    LEVELS, ITEM_DEF, T_ANVIL, T_BOX, T_JACK, bankMult, typeForValue, bankAngle, bankPos, spawnPos, groundAt, rotate,
     newPlayerState, stepPlayer, stepItem, canReach,
   };
 })();

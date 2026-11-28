@@ -498,7 +498,7 @@ const View3 = (() => {
     m.glove.visible = !!(d.fl & 4);
     if (m.glove.visible) {
       m.glove.position.set(0, 0.08, 0.2);
-      const big = d.fl & 1024 ? 1.6 : 1;
+      const big = d.fl & (1024 | 4096) ? 1.6 : 1;
       m.fist.scale.set(big, big * 0.9, big * 1.1);
     }
     m.stars.visible = !!stunned;
@@ -512,9 +512,9 @@ const View3 = (() => {
       if (o.userData.prop) o.rotation.y = now * 0.03;
       if (o.userData.blink) o.visible = ((now / 300) | 0) % 2 === 0;
     });
-    m.aura.visible = !!(d.fl & (512 | 2048 | 256));
+    m.aura.visible = !!(d.fl & (512 | 2048 | 256 | 4096));
     if (m.aura.visible) {
-      m.aura.material.color.setHex(d.fl & 512 ? 0xffd23f : d.fl & 2048 ? 0x7dff6b : 0xff6bf2);
+      m.aura.material.color.setHex(d.fl & 4096 ? 0xff2a3a : d.fl & 512 ? 0xffd23f : d.fl & 2048 ? 0x7dff6b : 0xff6bf2);
       m.aura.material.opacity = 0.16 + Math.sin(now * 0.012) * 0.07;
       m.aura.scale.setScalar(1 + fat * 0.4);
     }
@@ -524,7 +524,7 @@ const View3 = (() => {
 
   // ---------------------------------------------------------------- items
   function makeItems() {
-    const max = [360, 160, 100, 60, 30, 6];
+    const max = [360, 160, 100, 60, 30, 6, 4];
     const coinGeo = new T.CylinderGeometry(0.4, 0.4, 0.11, 18);
     coinGeo.rotateX(Math.PI / 2);
     const geos = [
@@ -534,6 +534,7 @@ const View3 = (() => {
       new T.OctahedronGeometry(0.36),
       new T.BoxGeometry(1.4, 0.85, 0.75),
       new T.BoxGeometry(0.95, 0.95, 0.95),
+      (() => { const g = new T.CylinderGeometry(1.15, 1.15, 0.3, 32); g.rotateX(Math.PI / 2); return g; })(),
     ];
     const boxTex = canvasTex(128, 128, (c) => {
       c.fillStyle = '#ff7fd0'; c.fillRect(0, 0, 128, 128);
@@ -548,10 +549,12 @@ const View3 = (() => {
       toon(0x55e0ff, { emissive: 0x0a4455 }),
       toon(0x3a3f4b),
       new T.MeshToonMaterial({ map: boxTex, gradientMap: toonGrad }),
+      toon(0xffd23f, { emissive: 0x7a4a00 }),
     ];
     inst.t = geos.map((g, i) => {
       const im = new T.InstancedMesh(g, ms[i], max[i]);
       im.count = 0; im.frustumCulled = false; im.castShadow = i >= 4;
+      if (i === 6) outline(im, 1.06);
       scene.add(im);
       return im;
     });
@@ -567,20 +570,23 @@ const View3 = (() => {
     const wGeo = new T.RingGeometry(0.9, 1.25, 24); wGeo.rotateX(-Math.PI / 2);
     warn = new T.InstancedMesh(wGeo, new T.MeshBasicMaterial({ color: 0xff2a3a, transparent: true, opacity: 0.75, depthWrite: false }), 40);
     warn.count = 0; warn.frustumCulled = false; scene.add(warn);
+    const bGeo = new T.CylinderGeometry(1.2, 1.2, 40, 20, 1, true); bGeo.translate(0, 20, 0);
+    inst.beam = new T.InstancedMesh(bGeo, new T.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.22, depthWrite: false, side: T.DoubleSide }), 4);
+    inst.beam.count = 0; inst.beam.frustumCulled = false; scene.add(inst.beam);
   }
 
   // items: Map of item objects from game3 (x, y, z, t, rest, restT, age, id, hid)
   function updateItems(items, now, lv) {
     const L = S.LEVELS[lv];
-    const counts = [0, 0, 0, 0, 0, 0];
-    let nb = 0, nc = 0, ns = 0, nw = 0;
+    const counts = [0, 0, 0, 0, 0, 0, 0];
+    let nb = 0, nc = 0, ns = 0, nw = 0, nj = 0;
     for (const it of items.values()) {
       if (it.hid > now) continue;
       if (it.rest && it.restT > 8 && ((now / 90) | 0) % 2) continue;
       const t = it.t, im = inst.t[t];
       if (counts[t] >= im.instanceMatrix.count) continue;
       const spinA = now * 0.004 + it.id;
-      dummy.position.set(it.x, it.y + (t === 4 ? 0.42 : t === 5 ? 0.48 : t === 0 ? (it.rest ? 0.33 : 0.3) : 0.18), it.z);
+      dummy.position.set(it.x, it.y + (t === 4 ? 0.42 : t === 5 ? 0.48 : t === 6 ? 1.25 : t === 0 ? (it.rest ? 0.33 : 0.3) : 0.18), it.z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.setScalar(1);
       if (t === 0) { dummy.rotation.y = spinA * 1.6; if (it.rest) dummy.position.y += Math.sin(now * 0.006 + it.id) * 0.06; }
@@ -588,6 +594,7 @@ const View3 = (() => {
       else if (t === 2) dummy.rotation.y = it.id * 1.3;
       else if (t === 3) { dummy.rotation.y = spinA * 2; dummy.position.y += 0.2; }
       else if (t === 5) dummy.rotation.y = Math.sin(now * 0.002 + it.id) * 0.4;
+      else if (t === 6) { dummy.rotation.y = now * 0.004; dummy.position.y += Math.sin(now * 0.005) * 0.15; }
       dummy.updateMatrix();
       im.setMatrixAt(counts[t]++, dummy.matrix);
       if (t === 1 && nb < inst.band.instanceMatrix.count) inst.band.setMatrixAt(nb++, dummy.matrix);
@@ -598,9 +605,13 @@ const View3 = (() => {
       // Blob shadow on whatever is below: tells you where it's going to land.
       const gy = S.groundAt(L, it.x, it.z);
       if (gy > -1 && ns < 500) {
-        const h = Math.max(0, it.y - gy), s = (t === 4 ? 1.8 : t === 5 ? 1.4 : 0.8) * Math.max(0.35, 1 - h / 22);
+        const h = Math.max(0, it.y - gy), s = (t === 4 ? 1.8 : t === 5 ? 1.4 : t === 6 ? 2.8 : 0.8) * Math.max(0.35, 1 - h / 22);
         dummy.position.set(it.x, gy + 0.04, it.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(s, 1, s); dummy.updateMatrix();
         shadows.setMatrixAt(ns++, dummy.matrix);
+      }
+      if (t === 6 && nj < 4) {
+        dummy.position.set(it.x, gy > -1 ? gy : 0, it.z); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1); dummy.updateMatrix();
+        inst.beam.setMatrixAt(nj++, dummy.matrix);
       }
       if (t === 4 && !it.rest && nw < 40) {
         const k = 1 + Math.sin(now * 0.02) * 0.12;
@@ -608,7 +619,8 @@ const View3 = (() => {
         warn.setMatrixAt(nw++, dummy.matrix);
       }
     }
-    for (let t = 0; t < 6; t++) { inst.t[t].count = counts[t]; inst.t[t].instanceMatrix.needsUpdate = true; }
+    for (let t = 0; t < 7; t++) { inst.t[t].count = counts[t]; inst.t[t].instanceMatrix.needsUpdate = true; }
+    inst.beam.count = nj; inst.beam.instanceMatrix.needsUpdate = true;
     inst.band.count = nb; inst.band.instanceMatrix.needsUpdate = true;
     inst.chute.count = nc; inst.chute.instanceMatrix.needsUpdate = true;
     // Player shadows go in the same batch (added by addShadow before this is flushed)
