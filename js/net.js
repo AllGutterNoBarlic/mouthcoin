@@ -6,8 +6,11 @@ const Net = (() => {
   'use strict';
   // Bump PROTO whenever messages or the snapshot format change: players on
   // mismatched builds then land in different rooms instead of breaking each other.
+  // Each game calls Net.setup() with its own id, protocol and Room class, so the
+  // 2D and 3D games share this file without ever landing in each other's rooms.
+  let GAME = { id: 'mouthcoin', proto: 1, Room: null };
   const PROTO = 1;
-  const PID = (code) => 'mouthcoin-p' + PROTO + '-' + code;
+  const PID = (code) => GAME.id + '-p' + GAME.proto + '-' + code;
   const ICE = {
     iceServers: [
       { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
@@ -86,7 +89,7 @@ const Net = (() => {
         if (done) return;
         if (g !== gen) return finish('fail');
         peer = p;
-        room = new Sim.Room(code, isPublic, bots, restore);
+        room = new (GAME.Room || Sim.Room)(code, isPublic, bots, restore);
         p.on('connection', accept);
         startTicker();
         local = { pl: null, local: true, send: (m) => { if (H && g === gen) H.msg(m); } };
@@ -206,7 +209,9 @@ const Net = (() => {
 
   return {
     PROTO, start, recover, send, stop, drop,
+    setup: (o) => { GAME = Object.assign({}, GAME, o); },
     isHost: () => !!room,
+    room: () => room, // debug: the hosted room, from the console
     up: () => !!room || !!(hostConn && hostConn.open),
   };
 })();

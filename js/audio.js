@@ -107,5 +107,15 @@ const Sfx = (() => {
     alarm() { tone(880, 0.12, 'sawtooth', 0.1, 440); tone(880, 0.12, 'sawtooth', 0.1, 440, 0.16); },
     tick() { tone(1000, 0.05, 'square', 0.09); },
     end() { [784, 659, 523, 392].forEach((f, i) => tone(f, 0.2, 'square', 0.1, null, i * 0.14)); tone(196, 0.6, 'triangle', 0.2, null, 0.56); },
+    // Used by the 3D game
+    spit(v) { v = v || 1; noise(0.07, 0.3 * v, 2500); tone(900, 0.08, 'square', 0.06 * v, 300); },
+    splat(v) { v = v || 1; noise(0.12, 0.35 * v, 700); tone(260, 0.12, 'sine', 0.2 * v, 120); },
+    slurp() { tone(220 + Math.random() * 80, 0.12, 'sawtooth', 0.035, 520); noise(0.1, 0.04, 1200); },
+    honk() { tone(330, 0.18, 'sawtooth', 0.12, 300); tone(415, 0.18, 'sawtooth', 0.08, 390); },
+    siren() { for (let i = 0; i < 3; i++) { tone(700, 0.18, 'square', 0.08, 1100, i * 0.36); tone(1100, 0.18, 'square', 0.08, 700, i * 0.36 + 0.18); } },
+    flush() { noise(1.2, 0.18, 400); noise(0.9, 0.12, 900, 0.2); tone(120, 1, 'sine', 0.15, 60); },
+    box() { [523, 784, 1047, 1568].forEach((f, i) => tone(f, 0.1, 'triangle', 0.1, null, i * 0.05)); },
+    count(go) { tone(go ? 1047 : 523, go ? 0.4 : 0.16, 'square', 0.1); if (go) tone(1568, 0.4, 'triangle', 0.08, null, 0.05); },
+    star() { [784, 988, 1175, 1568, 1976].forEach((f, i) => tone(f, 0.18, 'square', 0.07, null, i * 0.08)); },
   };
 })();

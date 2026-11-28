@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>MOUTHCOIN 3D</title>
+<meta name="description" content="Stuff coins in your mouth. Punch friends. Suck their piggy banks dry. A free 8-player online party game in your browser.">
+<meta property="og:title" content="MOUTHCOIN 3D">
+<meta property="og:description" content="Stuff coins in your mouth. Punch friends. Suck their piggy banks dry. Up to 8 players, no install.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Luckiest+Guy&display=swap" rel="stylesheet">
+<style>
+  :root { --ink: #1a1030; --gold: #ffd23f; --pink: #ff7fd0; --red: #ff4d5a; --green: #6ddc4b; --lilac: #d9d0ff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #5ab8ff; }
+  body { font-family: 'Luckiest Guy', 'Arial Black', sans-serif; color: #fff; -webkit-user-select: none; user-select: none; touch-action: none; letter-spacing: .02em; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .ol { text-shadow: 3px 3px 0 var(--ink), -2px -2px 0 var(--ink), 2px -2px 0 var(--ink), -2px 2px 0 var(--ink), 0 3px 0 var(--ink); }
+  .layer { position: fixed; inset: 0; pointer-events: none; }
+  .overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 16px; }
+  #menu { background: radial-gradient(ellipse at center, rgba(26,16,48,.15), rgba(26,16,48,.55)); }
+  h1 { margin: 0; font-size: clamp(48px, 11vw, 120px); font-weight: normal; color: var(--gold); line-height: .9; transform: rotate(-3deg); animation: wob 1.6s ease-in-out infinite;
+       text-shadow: 5px 5px 0 #c9541d, 10px 10px 0 var(--ink), -3px -3px 0 var(--ink), 3px -3px 0 var(--ink), -3px 3px 0 var(--ink); }
+  h1 small { display: block; font-size: .42em; color: var(--pink); transform: rotate(4deg); }
+  @keyframes wob { 50% { transform: rotate(2deg) scale(1.04); } }
+  .tag { font-size: clamp(14px, 2.4vw, 22px); color: #fff; margin-bottom: 4px; }
+  .row { display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; }
+  input[type=text] { font: inherit; font-size: 22px; padding: 10px 14px; width: 260px; max-width: 70vw; text-align: center; text-transform: uppercase; color: var(--ink); background: #fff8e0; border: 4px solid var(--ink); border-radius: 14px; outline: none; -webkit-user-select: text; user-select: text; box-shadow: 0 5px 0 var(--ink); }
+  input[type=text]:focus { background: #fff; border-color: var(--gold); }
+  #code { width: 130px; }
+  button { font: inherit; font-size: 22px; padding: 12px 20px; color: var(--ink); background: var(--gold); border: 4px solid var(--ink); border-radius: 16px; box-shadow: 0 6px 0 var(--ink); cursor: pointer; letter-spacing: .03em; }
+  button:hover { filter: brightness(1.08); transform: translateY(-2px); box-shadow: 0 8px 0 var(--ink); }
+  button:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--ink); }
+  button.alt { background: var(--green); }
+  button.pink { background: var(--pink); }
+  button.main { background: var(--red); color: #fff; animation: pulse .5s steps(2) infinite; }
+  @keyframes pulse { 50% { background: #ff8a3d; } }
+  label { font-size: 16px; cursor: pointer; }
+  .help { font-size: 15px; line-height: 1.7; margin-top: 6px; max-width: 760px; }
+  .help b { color: var(--gold); font-weight: normal; }
+  #status { font-size: 20px; color: #ffe2e5; min-height: 24px; }
+  #build { position: fixed; right: 12px; bottom: 10px; font-size: 13px; opacity: .8; }
+  #twod { position: fixed; left: 12px; bottom: 10px; font-size: 15px; color: #fff; pointer-events: auto; }
+
+  /* HUD */
+  #hud { display: none; }
+  #timer { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); text-align: center; }
+  #timer .t { font-size: 54px; line-height: 1; }
+  #timer .t.low { color: var(--red); animation: pulse2 .5s steps(2) infinite; }
+  @keyframes pulse2 { 50% { transform: scale(1.12); } }
+  #timer .lv { font-size: 17px; color: var(--gold); margin-top: 2px; }
+  #timer .ev { font-size: 17px; color: var(--pink); margin-top: 2px; }
+  #mine { position: fixed; top: 12px; left: 14px; }
+  #mine .lab { font-size: 15px; color: var(--lilac); }
+  #mine .big { font-size: 36px; line-height: 1; }
+  .bar { width: 190px; height: 16px; border: 3px solid var(--ink); border-radius: 9px; background: rgba(26,16,48,.55); overflow: hidden; margin: 3px 0 8px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .1s; }
+  .bar.full i { background: var(--red); }
+  #buffs { font-size: 15px; color: #fff; line-height: 1.5; }
+  #board { position: fixed; top: 12px; right: 14px; text-align: right; font-size: 18px; line-height: 1.35; }
+  #board .r { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+  #board .dot { width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--ink); }
+  #board .st { color: var(--gold); min-width: 34px; }
+  #board .me { font-size: 21px; }
+  #feed { position: fixed; left: 14px; top: 160px; font-size: 15px; line-height: 1.5; }
+  #banner { position: fixed; top: 21%; left: 0; right: 0; text-align: center; transition: opacity .2s; }
+  #banner .a { font-size: clamp(36px, 6vw, 68px); line-height: 1; }
+  #banner .b { font-size: clamp(16px, 2.2vw, 24px); margin-top: 6px; }
+  #banner.pop .a { animation: popin .35s cubic-bezier(.2,1.8,.4,1); }
+  @keyframes popin { from { transform: scale(.3) rotate(-8deg); } to { transform: scale(1) rotate(0); } }
+  #count { position: fixed; top: 38%; left: 0; right: 0; text-align: center; font-size: 140px; color: var(--gold); }
+  #hint { position: fixed; bottom: 16px; left: 0; right: 0; text-align: center; font-size: 17px; opacity: .95; }
+  #hint b { color: var(--gold); font-weight: normal; }
+  .tagname { position: absolute; transform: translate(-50%, -100%); text-align: center; white-space: nowrap; font-size: 15px; line-height: 1.05; }
+  .tagname .c { color: var(--gold); font-size: 17px; }
+  .tagname .c.full { color: var(--red); }
+  .tagname.me .n::before { content: '\25BC '; }
+  .pigtag { position: absolute; transform: translate(-50%, -50%); text-align: center; white-space: nowrap; font-size: 22px; color: var(--gold); line-height: 1; }
+  .pigtag .n { font-size: 13px; color: #fff; }
+  .float { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font-size: 26px; }
+  #flash { position: fixed; inset: 0; background: var(--red); opacity: 0; pointer-events: none; }
+  #roombtn { position: fixed; bottom: 12px; right: 12px; font-size: 15px; padding: 8px 12px; display: none; pointer-events: auto; }
+
+  /* Panels */
+  .panel { background: rgba(26,16,48,.88); border: 5px solid var(--gold); border-radius: 26px; padding: 22px 30px; max-width: 94vw; box-shadow: 0 10px 0 rgba(0,0,0,.25); pointer-events: auto; }
+  #results { display: none; }
+  #results h2 { margin: 0 0 6px; font-size: clamp(32px, 5vw, 54px); font-weight: normal; color: var(--gold); }
+  #results .win { font-size: clamp(22px, 3.2vw, 34px); margin-bottom: 12px; }
+  #results table { margin: 0 auto; border-collapse: collapse; font-size: 22px; }
+  #results td { padding: 3px 12px; text-align: left; }
+  #results td.n { text-align: right; color: var(--gold); }
+  #results .bonus { margin-top: 14px; font-size: 21px; color: var(--pink); min-height: 28px; }
+  #results .next { margin-top: 12px; font-size: 18px; color: var(--lilac); }
+  #pause { display: none; background: rgba(26,16,48,.55); }
+  #pause h2 { margin: 0; font-size: 28px; font-weight: normal; color: var(--gold); }
+  #pause .code { font-size: 72px; letter-spacing: .12em; }
+  .note { font-size: 15px; color: var(--lilac); max-width: 560px; line-height: 1.5; }
+  #toast { position: fixed; left: 50%; bottom: 70px; transform: translateX(-50%); font-size: 18px; background: var(--ink); border: 4px solid var(--gold); border-radius: 14px; padding: 10px 16px; display: none; white-space: nowrap; }
+
+  /* Touch */
+  #touch { display: none; position: fixed; inset: 0; pointer-events: none; }
+  #stick { position: absolute; left: 4vw; bottom: 5vh; width: 150px; height: 150px; border-radius: 50%; background: rgba(255,255,255,.18); border: 4px solid rgba(255,255,255,.55); pointer-events: auto; }
+  #knob { position: absolute; left: 45px; top: 45px; width: 60px; height: 60px; border-radius: 50%; background: rgba(255,255,255,.7); }
+  .tb { position: absolute; width: 84px; height: 84px; border-radius: 50%; background: rgba(255,255,255,.2); border: 4px solid rgba(255,255,255,.6); pointer-events: auto; display: flex; align-items: center; justify-content: center; font-size: 17px; }
+  .tb.on { background: rgba(255,210,63,.6); }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="labels" class="layer"></div>
+<div id="floats" class="layer"></div>
+<div id="flash"></div>
+
+<div id="hud" class="layer">
+  <div id="timer" class="ol"><div class="t">2:00</div><div class="lv"></div><div class="ev"></div></div>
+  <div id="mine" class="ol">
+    <div class="lab">MOUTH</div><div class="big" id="carried">$0</div>
+    <div class="bar" id="capbar"><i></i></div>
+    <div class="lab">PIG</div><div class="big" id="bank">$0</div>
+    <div id="buffs"></div>
+  </div>
+  <div id="board" class="ol"></div>
+  <div id="feed" class="ol"></div>
+  <div id="banner" class="ol"><div class="a"></div><div class="b"></div></div>
+  <div id="count" class="ol"></div>
+  <div id="hint" class="ol"></div>
+</div>
+
+<div id="menu" class="overlay">
+  <h1>MOUTHCOIN<small>NOW IN 3D (SORT OF)</small></h1>
+  <div class="tag ol">STUFF YOUR FACE. PUNCH YOUR FRIENDS. SUCK THEIR PIGS DRY.</div>
+  <div class="row"><input id="name" type="text" maxlength="10" placeholder="YOUR NAME" autocomplete="off" spellcheck="false"></div>
+  <div class="row">
+    <button id="btnQuick">QUICK PLAY</button>
+    <button id="btnCreate" class="alt">CREATE ROOM</button>
+  </div>
+  <div class="row">
+    <input id="code" type="text" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false">
+    <button id="btnJoin" class="pink">JOIN ROOM</button>
+  </div>
+  <label class="ol"><input id="bots" type="checkbox" checked> FILL MY ROOM WITH BOTS</label>
+  <div id="status" class="ol"></div>
+  <div class="help ol">
+    <b>WASD</b> MOVE &nbsp; <b>SPACE</b> JUMP &nbsp; <b>J / CLICK</b> PUNCH &nbsp; <b>K / RIGHT CLICK</b> SPIT A COIN &nbsp; <b>HOLD L / SHIFT</b> SUCK<br>
+    EAT FALLING MONEY. STAND AT <b>YOUR PIG</b> TO BANK IT. SUCK ON SOMEONE ELSE'S PIG TO ROB IT.<br>
+    3 LEVELS, 2 MINUTES EACH. RICHEST PIG GETS A STAR. MOST STARS WINS.
+  </div>
+  <a id="twod" class="ol" href="../">&larr; PLAY THE 2D ONE</a>
+  <div id="build" class="ol"></div>
+</div>
+
+<div id="results" class="overlay"><div class="panel ol" id="respanel"></div></div>
+
+<button id="roombtn"></button>
+
+<div id="pause" class="overlay">
+  <div class="panel ol">
+    <h2>ROOM CODE</h2>
+    <div class="code" id="pcode">----</div>
+    <div class="row"><button id="btnInvite">COPY INVITE LINK</button></div>
+    <div class="row" style="margin-top:12px"><button id="btnSound" class="alt">SOUND: ALL</button><button id="btnLeave" class="pink">LEAVE</button></div>
+    <div class="row" style="margin-top:12px"><button id="btnResume" class="main">BACK TO CHOMPING</button></div>
+    <p class="note" id="hostnote"></p>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<div id="touch">
+  <div id="stick"><div id="knob"></div></div>
+  <div class="tb ol" data-k="16" style="right:3vw;bottom:5vh">JUMP</div>
+  <div class="tb ol" data-k="32" style="right:calc(3vw + 96px);bottom:3vh">PUNCH</div>
+  <div class="tb ol" data-k="64" style="right:3vw;bottom:calc(5vh + 96px)">SPIT</div>
+  <div class="tb ol" data-k="128" style="right:calc(3vw + 96px);bottom:calc(3vh + 96px)">SUCK</div>
+</div>
+
+<script type="importmap">{ "imports": { "three": "./js/three.module.js" } }</script>
+<script type="module">
+  import * as THREE from 'three';
+  window.THREE = THREE;
+  // Bump BUILD on every release: it busts the browser cache for the scripts below.
+  const BUILD = 1;
+  document.getElementById('build').textContent = 'BUILD ' + BUILD;
+  for (const f of ['../js/peerjs.min.js', '../js/net.js', '../js/audio.js', 'js/shared3.js', 'js/sim3.js', 'js/view3.js', 'js/game3.js']) {
+    const el = document.createElement('script');
+    el.src = f + '?v=' + BUILD;
+    el.async = false; // keep execution in list order
+    document.body.appendChild(el);
+  }
+</script>
+</body>
+</html>

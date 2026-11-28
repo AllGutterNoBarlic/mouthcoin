@@ -42,3 +42,18 @@ Curt (GitHub `AllGutterNoBarlic`) builds this by talking to Claude; Claude does 
 - `?run=75` on the host's URL makes runs 75 seconds long (events, final minute and results come quickly).
 - `MC()` in the browser console prints the client's state (room, host, roster and banks, time left).
 - Two tabs on one machine can play each other; it still needs internet for the PeerJS introduction.
+
+## The 3D version (`3d/`)
+
+Live at https://allgutternobarlic.github.io/mouthcoin/3d/ . Same no-server design, reusing `js/net.js` (via `Net.setup({id: 'mouthcoin3d', ...})`), `js/audio.js` and PeerJS.
+
+| File | What's in it |
+|---|---|
+| `3d/index.html` | page, HUD, menus, CSS, `BUILD`, loader (imports Three.js as a module, then loads the classic scripts) |
+| `3d/js/shared3.js` | arena layout, the three levels, player and item physics (host and guests must agree) |
+| `3d/js/sim3.js` | `Sim3.Room`: match flow (3 levels x 2 min, stars, bonus star), banking, siphoning, punches, spit, mystery boxes, bots, events |
+| `3d/js/view3.js` | all Three.js: arenas, mouths, pigs, instanced items, particles, camera |
+| `3d/js/game3.js` | client: prediction, input, HUD, effects, menus |
+| `3d/js/three.*.js` | Three.js r187 (MIT), vendored. Don't edit |
+
+Bump `BUILD` in `3d/index.html` on every 3D release; bump `proto` in the `Net.setup` call in `game3.js` when 3D messages change. `?run=40` shortens levels; `View3.debugCam([x,y,z,lx,ly,lz])` gives a close-up camera; `Net.room()` returns the hosted room.
