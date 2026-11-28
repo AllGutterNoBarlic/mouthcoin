@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>MOUTHCOIN</title>
+<meta name="description" content="Eat money. Punch friends. Feed your pig. A free 8-player online party brawler in your browser.">
+<meta property="og:title" content="MOUTHCOIN">
+<meta property="og:description" content="Eat money. Punch friends. Feed your pig. Up to 8 players, no install.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0a061e; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; font-family: 'Press Start 2P', 'Courier New', monospace; color: #fff; -webkit-user-select: none; user-select: none; touch-action: none; }
+  #wrap { position: relative; width: 640px; height: 360px; font-size: 8px; }
+  canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; image-rendering: crisp-edges; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1em; background: rgba(10, 6, 30, .6); text-align: center; }
+  h1 { margin: 0; font-size: 4.6em; font-weight: normal; color: #ffd23f; text-shadow: .08em .08em 0 #c9541d, .16em .16em 0 #4a0d1a; letter-spacing: -.02em; animation: bob 1.2s steps(4) infinite; }
+  @keyframes bob { 50% { transform: translateY(-.08em) rotate(-1deg); } }
+  .tag { font-size: .95em; color: #ff7fd0; margin-bottom: .6em; }
+  .row { display: flex; gap: .8em; align-items: center; justify-content: center; }
+  input[type=text] { font: inherit; font-size: 1.1em; padding: .7em; width: 13em; text-align: center; text-transform: uppercase; color: #1a1030; background: #fff8e0; border: .25em solid #1a1030; outline: none; border-radius: 0; -webkit-user-select: text; user-select: text; }
+  input[type=text]:focus { background: #fff; border-color: #ffd23f; }
+  #code { width: 6.5em; }
+  button { font: inherit; font-size: 1.1em; padding: .8em 1em; color: #1a1030; background: #ffd23f; border: .25em solid #1a1030; box-shadow: .3em .3em 0 #1a1030; cursor: pointer; border-radius: 0; }
+  button:hover { background: #fff27a; transform: translate(-.1em, -.1em); }
+  button:active { transform: translate(.2em, .2em); box-shadow: .1em .1em 0 #1a1030; }
+  button.alt { background: #6ddc4b; }
+  button.pink { background: #ff7fd0; }
+  button.main { background: #ff4d5a; color: #fff; animation: pulse .6s steps(2) infinite; }
+  @keyframes pulse { 50% { background: #ff8a3d; } }
+  label { font-size: .8em; color: #cfc6ff; cursor: pointer; }
+  .help { font-size: .75em; line-height: 1.9; color: #cfc6ff; margin-top: .8em; }
+  .help b { color: #ffd23f; font-weight: normal; }
+  #status { font-size: .9em; color: #ff4d5a; min-height: 1.2em; }
+  #roombtn { position: absolute; left: 17%; top: .5em; font-size: .75em; padding: .5em .7em; background: rgba(26, 16, 48, .75); color: #fff; border-color: #fff; box-shadow: none; display: none; }
+  #pause { display: none; }
+  #pause h2 { margin: 0; font-size: 2em; font-weight: normal; color: #ffd23f; }
+  #pause .code { font-size: 3.4em; color: #fff; letter-spacing: .15em; text-shadow: .08em .08em 0 #ff4d5a; }
+  .note { font-size: .7em; color: #cfc6ff; max-width: 46em; line-height: 1.8; }
+  #build { position: absolute; right: .8em; bottom: .7em; font-size: .6em; color: #8f86c4; }
+  #toast { position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%); font-size: .9em; background: #1a1030; border: .25em solid #ffd23f; padding: .7em 1em; display: none; white-space: nowrap; }
+  #touch { display: none; position: absolute; inset: 0; pointer-events: none; }
+  #touch div { position: absolute; bottom: 3%; width: 6.4em; height: 6.4em; font-size: 1.5em; line-height: 6.4em; text-align: center; background: rgba(255, 255, 255, .16); border: .15em solid rgba(255, 255, 255, .5); border-radius: 50%; pointer-events: auto; }
+  #touch div.on { background: rgba(255, 210, 63, .5); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="640" height="360"></canvas>
+
+  <div id="menu" class="overlay">
+    <h1>MOUTHCOIN</h1>
+    <div class="tag">EAT MONEY. PUNCH FRIENDS. FEED YOUR PIG.</div>
+    <div class="row"><input id="name" type="text" maxlength="10" placeholder="YOUR NAME" autocomplete="off" spellcheck="false"></div>
+    <div class="row">
+      <button id="btnQuick">QUICK PLAY</button>
+      <button id="btnCreate" class="alt">CREATE ROOM</button>
+    </div>
+    <div class="row">
+      <input id="code" type="text" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false">
+      <button id="btnJoin" class="pink">JOIN ROOM</button>
+    </div>
+    <label><input id="bots" type="checkbox" checked> FILL MY ROOM WITH BOTS</label>
+    <div id="status"></div>
+    <div class="help">
+      <b>A/D</b> MOVE &nbsp; <b>W/SPACE</b> JUMP (TWICE!) &nbsp; <b>J/X/CLICK</b> PUNCH &nbsp; <b>S</b> DROP DOWN<br>
+      STAND ON <b>YOUR PIG</b> TO BANK. PUNCH FRIENDS (AND THEIR PIGS) TO ROB THEM.
+    </div>
+    <div id="build"></div>
+  </div>
+
+  <button id="roombtn"></button>
+
+  <div id="pause" class="overlay">
+    <h2>ROOM CODE</h2>
+    <div class="code" id="pcode">----</div>
+    <div class="row"><button id="btnInvite">COPY INVITE LINK</button></div>
+    <div class="row"><button id="btnSound" class="alt">SOUND: ALL</button><button id="btnLeave" class="pink">LEAVE</button></div>
+    <div class="row"><button id="btnResume" class="main">BACK TO PUNCHING</button></div>
+    <div class="note" id="hostnote"></div>
+  </div>
+
+  <div id="toast"></div>
+
+  <div id="touch">
+    <div data-k="l" style="left:2%">&lt;</div>
+    <div data-k="r" style="left:15%">&gt;</div>
+    <div data-k="d" style="left:8.5%;bottom:24%;width:4.6em;height:4.6em;line-height:4.6em">v</div>
+    <div data-k="p" style="right:15%">POW</div>
+    <div data-k="j" style="right:2%">JUMP</div>
+  </div>
+</div>
+<script>
+  // Bump BUILD on every release: it busts the browser cache for the scripts below
+  // and shows in the corner of the menu so friends can tell which version they have.
+  const BUILD = 1;
+  document.getElementById('build').textContent = 'BUILD ' + BUILD;
+  for (const f of ['peerjs.min', 'shared', 'sim', 'net', 'font', 'audio', 'game']) {
+    const el = document.createElement('script');
+    el.src = 'js/' + f + '.js?v=' + BUILD;
+    el.async = false; // keep execution in list order
+    document.body.appendChild(el);
+  }
+</script>
+</body>
+</html>

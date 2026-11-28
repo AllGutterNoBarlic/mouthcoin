@@ -1,0 +1,9 @@
+{
+  "name": "mouthcoin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Eat money. Punch friends. Feed your pig. An 8-player online party brawler that runs entirely in the browser.",
+  "scripts": {
+    "start": "node dev-server.js"
+  }
+}
