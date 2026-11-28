@@ -5,7 +5,7 @@
   const EV = Sim3.EV, IT = Sim3.ITEMS;
   const $ = (id) => document.getElementById(id);
   const CSS = V.CSS;
-  Net.setup({ id: 'mouthcoin3d', proto: 4, Room: Sim3.Room });
+  Net.setup({ id: 'mouthcoin3d', proto: 5, Room: Sim3.Room });
 
   const WORDS = ['POW!', 'BONK!', 'OOF!', 'YOINK!', 'SLAP!', 'WHAM!', 'RUDE!', 'THWACK!', 'BOING!', 'EAT IT!', 'SPLAT!', 'BAM!'];
   const EVN = {
@@ -29,7 +29,7 @@
   let hostSlot = -1, roomPub = false, roomBots = true, recovering = false, busy = false, lastSnapAt = 0;
   const roster = new Map();
   let me = null, pending = [], seq = 0, err = [0, 0, 0], prev = [0, 0, 0];
-  let snaps = [], latest = new Map(), tOffset = null;
+  let snaps = [], latest = new Map(), prevLatest = new Map(), tOffset = null;
   const items = new Map();
   let phase = 0, timeLeft = 120, round = 0, lv = 0, rot = 0, intro = 0, evId = 0, evT = 0, frenzy = false, flush = false;
   let results = null, pauseOpen = false, now = 0, gain = 0, gainT = 0, combo = 0, depTick = 0, lastSec = -1, lastCount = -1;
@@ -37,6 +37,27 @@
   const nm = (slot) => (roster.has(slot) ? roster.get(slot).name : '???');
   const isMe = (slot) => slot === mySlot;
   const env = () => ({ lv, rot, grav: evId === EV.MOON ? 0.45 : 1, flush });
+
+  const TAUNTS = ['COME AT ME', 'MMM MONEY', 'BROKE!', 'NYEH NYEH', 'YUM YUM', 'IS THAT ALL?', 'BOOP', 'GET CHOMPED', 'MY PIG > YOUR PIG', 'CRY ABOUT IT', 'BLEHHH', 'TOO SLOW'];
+
+  // The announcer: a silly synthesized voice for the big moments. One line at a time.
+  let sayAt = 0;
+  function say(text) {
+    if (!window.speechSynthesis || Sfx.muted() || !inGame || now - sayAt < 1300) return;
+    sayAt = now;
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.pitch = 1.7; u.rate = 1.15; u.volume = 0.9;
+      speechSynthesis.speak(u);
+    } catch (e) { /* no voices */ }
+  }
+  let letterT = 0;
+  function letterbox(t) { letterT = t; document.body.classList.add('cine'); }
+  function buy(u) {
+    if (!inGame || phase !== 0 || !me || !S.atHome(me, mySlot, rot)) return;
+    Net.send({ t: 'buy', u });
+  }
 
   // ---------------------------------------------------------------- HUD bits
   let bannerT = 0;
@@ -128,6 +149,7 @@
       else if (m.t === 'roster') { hostSlot = m.h; setRoster(m.r, true); }
       else if (m.t === 'round') onRound(m);
       else if (m.t === 'rres' || m.t === 'mres') onResults(m);
+      else if (m.t === 'nope') { toast('NOT ENOUGH MONEY IN YOUR PIG'); Sfx.honk(); }
     },
     fail(text) { busy = false; if (inGame) toMenu(text); else setStatus(text); },
     lost() {
@@ -243,7 +265,8 @@
         floatText(mega ? 'MEGA ' + WORDS[(Math.random() * WORDS.length) | 0] : WORDS[(Math.random() * WORDS.length) | 0], x, y + 1.6, z, '#fff', mega ? 44 : 32, 0.8);
         if (drop > 0) floatText('-$' + drop, x, y + 0.6, z, '#ff4d5a', 22, 1);
         if (bounty && drop > 0) floatText('BOUNTY!', x, y + 2.4, z, '#ffd23f', 22, 1);
-        if (homeHit && !mega) { floatText('HOME RUN!', x, y + 2.6, z, '#ffd23f', 34, 1.1); V.addShake(mine ? 0.9 : 0.25); }
+        if (flags & 32) { floatText('HAYMAKER!', x, y + 3.4, z, '#ff7a1a', 40, 1.2); V.addShake(mine ? 1.2 : 0.3); if (mine) freezeUntil = now + 140; if (isMe(by)) say('haymaker!'); }
+        if (homeHit && !mega) { if (isMe(by)) say('home run!'); floatText('HOME RUN!', x, y + 2.6, z, '#ffd23f', 34, 1.1); V.addShake(mine ? 0.9 : 0.25); }
         if (bully) floatText('BULLY BLOCK: $0', x, y + 0.6, z, '#c9c3d6', 20, 1.1);
         if (revenge) { floatText('REVENGE!', x, y + 3.2, z, '#ff2a3a', 40, 1.2); pushFeed(nm(by) + ' GOT REVENGE ON ' + nm(to) + (drop ? ' (+$' + drop + ')' : ''), CSS[by]); }
         if (isMe(to)) { flash(); gain = 0; combo = 0; }
@@ -272,7 +295,11 @@
         break;
       }
       case 'd': {
-        const [, slot, lost, by, ring, stolen] = a;
+        const [, slot, lost, by, ring, stolen, wanted] = a;
+        const was = prevLatest.get(slot);
+        if (ring && was && (wanted || isMe(by) && lost >= 60 || isMe(slot) && lost >= 60)) { V.cinematic(was.x, Math.max(-2, was.y), was.z, 1.3); letterbox(1.3); }
+        if (ring && (isMe(by) || isMe(slot) || wanted)) say('ring out!');
+        if (!ring && isMe(slot)) say('flushed!');
         if (!ring) {
           Sfx.flush();
           V.burst(0, -1, 0, 20, 0x6fd3ff, 6, 6, 0.6, 15);
@@ -299,6 +326,58 @@
         break;
       }
       case 'x': onItem(a); break;
+      case 'c': {
+        const [, who, att, x, y, z, stolen] = a;
+        Sfx.parry(); V.addShake(isMe(who) || isMe(att) ? 0.6 : 0.15);
+        V.burst(x, y, z, 18, 0xffffff, 7, 2, 0.35, 6);
+        floatText('CHOMP BLOCK!', x, y + 1.6, z, '#ffffff', 34, 1.1);
+        if (stolen > 0) floatText('+$' + stolen, x, y + 0.6, z, '#8dff7a', 24, 1.1);
+        if (isMe(who) || isMe(att)) { freezeUntil = now + 110; say('chomp block!'); }
+        pushFeed(nm(who) + ' CHOMP-BLOCKED ' + nm(att), CSS[who]);
+        break;
+      }
+      case 'g': {
+        const p = pos3(a[2]);
+        Sfx.chomp(); floatText('GOTCHA!', p[0], p[1] + 2.6, p[2], '#fff', 28, 0.9);
+        if (isMe(a[2])) banner('YOU GOT GRABBED!', 'MASH ANY BUTTON TO WRIGGLE FREE', '#ff4d5a', 1.8);
+        if (isMe(a[1])) banner('GOT ONE!', 'WALK TO THE EDGE, LET GO OF CHOMP TO THROW', '#ffd23f', 1.8);
+        break;
+      }
+      case 'gx': { const p = pos3(a[1]); floatText('WRIGGLED FREE!', p[0], p[1] + 2.6, p[2], '#8dff7a', 24, 1); break; }
+      case 'th': {
+        const [, by, to, x, y, z, drop] = a;
+        Sfx.yeet(); floatText('YEET!', x, y + 2.2, z, '#ff7fd0', 40, 1);
+        if (drop > 0) floatText('-$' + drop, x, y + 1, z, '#ff4d5a', 22, 1);
+        if (isMe(by) || isMe(to)) say('yeet!');
+        break;
+      }
+      case 'u': {
+        const [, slot, u] = a, b = V.pigWorld(slot, rot), name = Sim3.UPG[u].name;
+        Sfx.cash(); V.bumpPig(slot);
+        floatText(name + '!', b[0], 5, b[1], CSS[slot], 28, 1.4);
+        pushFeed(nm(slot) + ' BOUGHT ' + name, CSS[slot]);
+        break;
+      }
+      case 'sp': {
+        const [, owner, who, x, y, z, drop] = a;
+        Sfx.hit(isMe(who) || isMe(owner) ? 0.8 : 0.3); floatText('OUCH! SPIKES!', x, y + 1.5, z, '#d8dde8', 26, 1);
+        if (drop > 0) floatText('-$' + drop, x, y + 0.5, z, '#ff4d5a', 20, 1);
+        break;
+      }
+      case 'cn': { const b = V.pigWorld(a[1], rot); Sfx.boom(0.5); V.burst(b[0], 3.4, b[1], 8, 0xbbbbbb, 3, 2, 0.4, 4); break; }
+      case 'w': {
+        const [, by, vic, bounty] = a;
+        Sfx.star(); banner('BOUNTY COLLECTED!', nm(by) + ' ROBBED $' + bounty + ' FROM ' + nm(vic) + "'S PIG", '#ff4d5a', 3);
+        say('bounty collected!');
+        pushFeed(nm(by) + ' COLLECTED THE BOUNTY ON ' + nm(vic) + ' (+$' + bounty + ')', CSS[by]);
+        break;
+      }
+      case 'tn': {
+        const p = pos3(a[1]);
+        floatText(TAUNTS[a[2] % TAUNTS.length], p[0], p[1] + 3.6, p[2], '#fff', 22, 1.6);
+        if (Math.random() < 0.5) Sfx.raspberry(); else Sfx.honk();
+        break;
+      }
       case 'r': {
         const p = pos3(a[1]);
         floatText('REVENGE GLOVE!', p[0], p[1] + 3.3, p[2], '#ff2a3a', 26, 1.4);
@@ -315,12 +394,13 @@
         break;
       }
       case 'j':
+        say('jackpot!');
         banner('JACKPOT!', 'A $100 COIN IS FALLING. FOLLOW THE GOLD BEAM.', '#ffd23f', 3);
         Sfx.event();
         break;
       case 'e': {
         const e = EVN[a[1]];
-        if (e) banner(e[0] + '!', e[1], a[1] === EV.FRENZY ? '#ff7fd0' : '#ffd23f', 3.2);
+        if (e) { banner(e[0] + '!', e[1], a[1] === EV.FRENZY ? '#ff7fd0' : '#ffd23f', 3.2); say(e[0].toLowerCase() + '!'); }
         if (a[1] === EV.FLUSH) Sfx.flush(); else Sfx.event();
         if (a[1] === EV.FRENZY) Sfx.setTempo(195);
         break;
@@ -337,6 +417,7 @@
       banner('YOU GOT: ' + n[0], n[1], id === IT.PENNY ? '#c9c3d6' : '#ff7fd0', 3);
       if (id === IT.PENNY) Sfx.honk(); else Sfx.box();
     }
+    if (id === IT.AUDIT) say('tax audit!');
     if (id === IT.AUDIT) {
       const b = V.pigWorld(target, rot);
       Sfx.siren(); V.bumpPig(target); V.addShake(0.8);
@@ -365,7 +446,7 @@
     frenzy = !!m.fz; flush = !!m.fl;
     const map = new Map();
     for (const a of m.p) {
-      const o = { x: a[1], y: a[2], z: a[3], face: a[4], fl: a[5], carried: a[6], bank: a[7], stars: a[8], rage: a[9] || 0 };
+      const o = { x: a[1], y: a[2], z: a[3], face: a[4], fl: a[5], carried: a[6], bank: a[7], stars: a[8], rage: a[9] || 0, charge: a[10] || 0, upg: a[11] || 0, fenceT: a[12] || 0 };
       map.set(a[0], o);
       const r = roster.get(a[0]);
       if (r) r.stars = o.stars;
@@ -388,6 +469,7 @@
         if ((o.fl & 4) && !(old.fl & 4)) Sfx.whoosh(0.3);
       }
     }
+    prevLatest = latest;
     latest = map;
     snaps.push({ tm, p: map });
     if (snaps.length > 30) snaps.shift();
@@ -412,6 +494,7 @@
     me.x = a[1]; me.y = a[2]; me.z = a[3]; me.vx = a[4]; me.vy = a[5]; me.vz = a[6]; me.face = a[7];
     me.grounded = !!a[8]; me.stun = a[9]; me.inv = a[10]; me.punchCd = a[11]; me.punchT = a[12]; me.spitCd = a[13];
     me.lj = !!a[14]; me.lp = !!a[15]; me.ls = !!a[16]; me.carried = a[17]; me.turbo = a[18]; me.fell = !!a[19];
+    me.charge = a[20]; me.charging = !!a[21]; me.chompT = a[22]; me.chompCd = a[23]; me.lc = !!a[24]; me.held = !!a[25]; me.holding = !!a[26]; me.pch = a[27];
     while (pending.length && pending[0].s <= a[0]) pending.shift();
     const L = S.LEVELS[lv], e = env();
     e.rot = m.rot;
@@ -429,7 +512,9 @@
     if (m.t === 'rres') {
       Sfx.end(); Sfx.setTempo(150);
       if (m.win === mySlot || (m.bonus && m.bonus[1] === mySlot)) setTimeout(() => Sfx.star(), 900);
-    } else Sfx.star();
+      const w = m.rank.find((r) => r[0] === m.win);
+      say(w ? w[1].toLowerCase() + ' wins the level!' : 'nobody banked anything. wow.');
+    } else { Sfx.star(); const w = m.rank.find((r) => r[0] === m.win); say(w ? w[1].toLowerCase() + ' is the biggest mouth!' : 'everyone loses!'); }
     showResults(m);
   }
 
@@ -469,15 +554,17 @@
   // ---------------------------------------------------------------- input
   const KEYMAP = {
     KeyA: S.LEFT, ArrowLeft: S.LEFT, KeyD: S.RIGHT, ArrowRight: S.RIGHT, KeyW: S.UP, ArrowUp: S.UP, KeyS: S.DOWN, ArrowDown: S.DOWN,
-    Space: S.JUMP, KeyJ: S.PUNCH, KeyZ: S.PUNCH, KeyK: S.SPIT, KeyX: S.SPIT, KeyL: S.SUCK, ShiftLeft: S.SUCK, ShiftRight: S.SUCK, KeyE: S.SUCK, KeyC: S.SUCK,
+    Space: S.JUMP, KeyJ: S.PUNCH, KeyZ: S.PUNCH, KeyK: S.CHOMP, KeyC: S.CHOMP, KeyI: S.SPIT, KeyX: S.SPIT, KeyL: S.SUCK, ShiftLeft: S.SUCK, ShiftRight: S.SUCK, KeyE: S.SUCK,
   };
   const keys = new Set();
   let mouseBits = 0, touchBits = 0, stickBits = 0, latched = 0;
-  const TAPS = S.JUMP | S.PUNCH | S.SPIT;
+  const TAPS = S.JUMP | S.PUNCH | S.SPIT | S.CHOMP;
   addEventListener('keydown', (e) => {
     if (!inGame) return;
     if (e.code === 'Escape') { togglePause(); return; }
     if (pauseOpen) return;
+    if (!e.repeat && /^Digit[123]$/.test(e.code)) { buy(Number(e.code.slice(5))); return; }
+    if (!e.repeat && e.code === 'KeyT') { Net.send({ t: 'tn' }); return; }
     if (KEYMAP[e.code]) { keys.add(e.code); latched |= KEYMAP[e.code] & TAPS; e.preventDefault(); }
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
@@ -546,7 +633,9 @@
       prev = [me.x, me.y, me.z];
       const ev = S.stepPlayer(me, bits, e);
       if (ev & 1) { Sfx.jump(); V.burst(me.x, me.y + 0.1, me.z, 5, 0xffffff, 2, 1, 0.3, 6); }
-      if (ev & 2) Sfx.whoosh(1);
+      if (ev & 2) { if (me.pch > 0.5) Sfx.haymaker(); else Sfx.whoosh(1); }
+      if (ev & 32) Sfx.chomp();
+      if (me.charging && (seq % 7 === 0)) Sfx.charge(me.charge);
       if (ev & 4) { Sfx.spit(1); V.spitAnim(mySlot); }
       if (ev & 8) V.burst(me.x, me.y + 0.1, me.z, 4, 0xe8dcc0, 2, 0.5, 0.25, 6);
       if (phase === 0 && intro <= 0) rot += S.LEVELS[lv].w * DT;
@@ -595,7 +684,7 @@
       let df = pb.face - pa.face;
       while (df > Math.PI) df -= Math.PI * 2;
       while (df < -Math.PI) df += Math.PI * 2;
-      return { x: pa.x + dx * k, y: pa.y + (pb.y - pa.y) * k, z: pa.z + dz * k, face: pa.face + df * k, fl: pb.fl, carried: pb.carried };
+      return { x: pa.x + dx * k, y: pa.y + (pb.y - pa.y) * k, z: pa.z + dz * k, face: pa.face + df * k, fl: pb.fl, carried: pb.carried, charge: pb.charge };
     }
     const s = a || b;
     return s ? s.p.get(slot) : null;
@@ -613,7 +702,7 @@
     for (const [slot] of roster) {
       const p = latest.get(slot);
       const home = slot === mySlot && me ? S.atHome(me, mySlot, rot) : !!(p && p.fl & 8192);
-      owners.set(slot, { bank: p ? p.bank : 0, lock: p ? !!(p.fl & 128) : false, home });
+      owners.set(slot, { bank: p ? p.bank : 0, lock: p ? !!(p.fl & 128) : false, home, upg: p ? p.upg : 0 });
     }
     V.updatePigs(inGame ? rot : 0, inGame ? owners : new Map(), now, dt);
     V.updateItems(items, now, inGame ? lv : 0);
@@ -626,8 +715,9 @@
         if (slot === mySlot && me) {
           const sm = latest.get(mySlot);
           const fl = (me.grounded ? 1 : 0) | (me.stun > 0 ? 2 : 0) | (me.punchT > 0 ? 4 : 0) | (me.inv > 0 ? 8 : 0) | (me.suck ? 32 : 0) |
-            (S.atHome(me, mySlot, rot) ? 8192 : 0) | (sm ? sm.fl & ~(1 | 2 | 4 | 8 | 32 | 8192) : 0);
-          d = { x: prev[0] + (me.x - prev[0]) * alpha + err[0], y: prev[1] + (me.y - prev[1]) * alpha + err[1], z: prev[2] + (me.z - prev[2]) * alpha + err[2], face: me.face, fl, carried: me.carried };
+            (S.atHome(me, mySlot, rot) ? 8192 : 0) | (me.charging ? 16384 : 0) | (me.chompT > 0 ? 32768 : 0) | (me.held ? 65536 : 0) | (me.holding ? 131072 : 0) |
+            (sm ? sm.fl & ~(1 | 2 | 4 | 8 | 32 | 8192 | 16384 | 32768 | 65536 | 131072) : 0);
+          d = { x: prev[0] + (me.x - prev[0]) * alpha + err[0], y: prev[1] + (me.y - prev[1]) * alpha + err[1], z: prev[2] + (me.z - prev[2]) * alpha + err[2], face: me.face, fl, carried: me.carried, charge: me.charge };
           focus = [d.x, d.z];
         } else d = remote(slot, rt);
         if (!d) continue;
@@ -645,9 +735,9 @@
         const ctext = d.carried > 0 ? '$' + d.carried + (mult > 1 ? ' x' + mult : '') + (d.carried >= S.CAP ? ' FULL' : '') : '';
         if (c.textContent !== ctext) c.textContent = ctext;
         c.className = 'c' + (d.carried >= S.CAP ? ' full' : '');
-        const ntext = nm(slot);
+        const ntext = (d.fl & 262144 ? 'WANTED! ' : '') + nm(slot);
         if (n.textContent !== ntext) n.textContent = ntext;
-        n.style.color = slot === mySlot ? '#fff' : CSS[slot];
+        n.style.color = d.fl & 262144 ? '#ff4d5a' : slot === mySlot ? '#fff' : CSS[slot];
       }
     }
     for (let i = 0; i < 8; i++) {
@@ -694,7 +784,7 @@
     const c = $('count');
     if (phase === 0 && intro > 0) {
       const n = Math.ceil(intro);
-      if (n !== lastCount) { lastCount = n; Sfx.count(false); c.textContent = n; banner(S.LEVELS[lv].name, S.LEVELS[lv].sub, '#ffd23f', 3); }
+      if (n !== lastCount) { if (lastCount <= 0) say(S.LEVELS[lv].name.toLowerCase()); lastCount = n; Sfx.count(false); c.textContent = n; banner(S.LEVELS[lv].name, S.LEVELS[lv].sub, '#ffd23f', 3); }
     } else if (lastCount > 0 && phase === 0) { lastCount = 0; c.textContent = 'CHOMP!'; Sfx.count(true); setTimeout(() => { if (lastCount === 0) c.textContent = ''; }, 700); }
     else if (phase !== 0) c.textContent = '';
     const mine = latest.get(mySlot);
@@ -717,6 +807,19 @@
     const rage = mine ? mine.rage : 0;
     if (fl & 4096) buffs.push('<span style="color:#ff2a3a">REVENGE GLOVE READY</span>');
     else if (rage > 0) buffs.push('REVENGE ' + '&#9679;'.repeat(rage) + '&#9675;'.repeat(3 - rage));
+    // Pig shop (only at your own pig)
+    const shop = $('shop'), showShop = phase === 0 && intro <= 0 && me && S.atHome(me, mySlot, rot);
+    shop.style.display = showShop ? 'flex' : 'none';
+    if (showShop) {
+      const bank = mine ? mine.bank : 0, upg = mine ? mine.upg : 0;
+      for (const u of [1, 2, 3]) {
+        const el = $('shop' + u), info = Sim3.UPG[u], owned = upg & (1 << (u - 1));
+        const label = u + ' ' + info.name + (owned ? (u === 2 ? ' ' + Math.ceil(mine.fenceT) + 'S' : ' OWNED') : ' $' + info.cost);
+        if (el.textContent !== label) el.textContent = label;
+        el.className = 'shopb' + (owned ? ' owned' : bank < info.cost ? ' poor' : '');
+      }
+    }
+    if (mine && mine.fl & 262144) buffs.push('<span style="color:#ff4d5a">WANTED! RING-OUTS ROB YOUR PIG</span>');
     if (gain > 0) buffs.push('<span style="color:#8dff7a;font-size:24px">+$' + gain + '</span>');
     const bh = buffs.join('<br>');
     if ($('buffs').innerHTML !== bh) $('buffs').innerHTML = bh;
@@ -741,16 +844,20 @@
       let atOther = -1;
       for (let i = 0; i < 8; i++) { if (i === mySlot || !roster.has(i)) continue; const p = V.pigWorld(i, rot); if (Math.hypot(me.x - p[0], me.z - p[1]) < S.BANK_ZONE) atOther = i; }
       if (atOther >= 0 && !(fl & 64)) hint = 'HOLD <b>L / SHIFT</b> TO SUCK ' + esc(nm(atOther)) + "'S PIG. CAREFUL: IT'S THEIR HOME TURF";
-      else if (atOwn && carried === 0) hint = '<b>HOME TURF</b>: YOUR PUNCHES ARE HUGE HERE. DEFEND YOUR PIG.';
+      else if (atOwn && carried === 0) hint = '<b>HOME TURF</b>: BIG FIST HERE. <b>1 2 3</b> BUY PIG UPGRADES';
       else if (fl & 64) hint = 'SLURRRRP...';
       else if (fl & 4096) hint = '<b>REVENGE GLOVE</b>: PUNCH SOMEONE FAT FOR EVERYTHING THEY CARRY';
       else if (carried > 0 && !atOwn && carried < S.CAP) { const nx = carried >= 100 ? [150, 2.5] : carried >= 50 ? [100, 2] : [50, 1.5]; hint = (bm > 1 ? 'BANK NOW FOR <b>x' + bm + '</b>, OR ' : '') + 'GET TO $' + nx[0] + ' FOR <b>x' + nx[1] + '</b>'; }
       else if (carried >= S.CAP && !atOwn) hint = 'FULL MOUTH = <b>x2.5</b>. GET HOME ALIVE.';
-      else if (hintT > 0) hint = '<b>J</b> LUNGE-PUNCH: KNOCK PEOPLE <b>OFF THE EDGE</b> &nbsp; <b>K</b> SPIT &nbsp; <b>HOLD L</b> SUCK &nbsp; <b>SPACE</b> JUMP';
+      else if (me.holding) hint = 'WALK THEM TO THE EDGE. <b>LET GO OF K</b> TO THROW';
+      else if (me.held) hint = '<b>MASH ANY BUTTON</b> TO WRIGGLE FREE!';
+      else if (me.charging) hint = 'CHARGING... <b>LET GO OF J</b> TO SWING';
+      else if (hintT > 0) hint = '<b>J</b> PUNCH (HOLD TO CHARGE) &nbsp; <b>K</b> CHOMP: BLOCK / GRAB &nbsp; <b>I</b> SPIT &nbsp; <b>HOLD L</b> SUCK &nbsp; <b>T</b> TAUNT';
     }
     if ($('hint').innerHTML !== hint) $('hint').innerHTML = hint;
     if (phase !== 0 && results) { const rc = $('rescount'); if (rc) rc.textContent = Math.max(0, Math.ceil(timeLeft)); }
     if (flashV > 0) { flashV = Math.max(0, flashV - dt * 1.5); }
+    if (letterT > 0 && (letterT -= dt) <= 0) document.body.classList.remove('cine');
     $('flash').style.opacity = flashV;
   }
 
@@ -831,6 +938,7 @@
   nameEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') start(codeEl.value.trim() ? 'code' : 'quick'); });
   codeEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') start('code'); });
   $('roombtn').onclick = () => togglePause();
+  for (const u of [1, 2, 3]) $('shop' + u).onclick = () => buy(u);
   $('btnResume').onclick = () => togglePause(false);
   $('btnLeave').onclick = () => toMenu('');
   $('btnSound').onclick = () => { Sfx.init(); $('btnSound').textContent = Sfx.cycle(); };

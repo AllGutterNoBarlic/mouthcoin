@@ -218,6 +218,15 @@ const Sfx = (() => {
     box() { [523, 784, 1047, 1568].forEach((f, i) => tone(f, 0.1, 'triangle', 0.1, null, i * 0.05)); },
     count(go) { tone(go ? 1047 : 523, go ? 0.4 : 0.16, 'square', 0.1); if (go) tone(1568, 0.4, 'triangle', 0.08, null, 0.05); },
     fall() { tone(1500, 1.1, 'sine', 0.12, 120); tone(1520, 1.1, 'triangle', 0.05, 125); },
+    charge(k) { tone(220 + k * 500, 0.06, 'square', 0.03 + k * 0.03); },
+    haymaker() { noise(0.2, 0.3, 900); tone(140, 0.3, 'sawtooth', 0.12, 60); },
+    chomp() { noise(0.05, 0.25, 3000); tone(500, 0.05, 'square', 0.08, 200); },
+    parry() { tone(1800, 0.25, 'triangle', 0.18, 1400); tone(2700, 0.2, 'sine', 0.1); noise(0.06, 0.3, 4000); },
+    yeet() { tone(300, 0.35, 'sawtooth', 0.1, 900); noise(0.3, 0.15, 1500); },
+    cash() { tone(1568, 0.08, 'square', 0.08); tone(2093, 0.3, 'square', 0.08, null, 0.08); noise(0.1, 0.1, 5000, 0.08); },
+    boom(v) { v = v || 1; noise(0.25, 0.35 * v, 200); tone(90, 0.3, 'sine', 0.25 * v, 40); },
+    raspberry() { tone(110 + Math.random() * 40, 0.35, 'sawtooth', 0.09, 90); noise(0.3, 0.08, 400); },
+    muted: () => mode === 2,
     star() { [784, 988, 1175, 1568, 1976].forEach((f, i) => tone(f, 0.18, 'square', 0.07, null, i * 0.08)); },
   };
 })();

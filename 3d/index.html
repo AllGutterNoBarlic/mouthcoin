@@ -81,6 +81,13 @@
   .float { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font-size: 26px; }
   #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(26,16,48,.32) 100%); }
   #flash { position: fixed; inset: 0; background: var(--red); opacity: 0; pointer-events: none; }
+  #shop { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); display: none; gap: 10px; pointer-events: auto; }
+  .shopb { font-size: 16px; padding: 8px 12px; background: var(--gold); }
+  .shopb.poor { background: #8f86a8; color: #2a2440; }
+  .shopb.owned { background: var(--green); }
+  body.cine::before, body.cine::after { content: ''; position: fixed; left: 0; right: 0; height: 9vh; background: #0a061e; z-index: 5; animation: lb .25s ease-out; }
+  body.cine::before { top: 0; } body.cine::after { bottom: 0; }
+  @keyframes lb { from { height: 0; } }
   #roombtn { position: fixed; bottom: 12px; right: 12px; font-size: 15px; padding: 8px 12px; display: none; pointer-events: auto; }
 
   /* Panels */
@@ -128,6 +135,7 @@
   <div id="banner" class="ol"><div class="a"></div><div class="b"></div></div>
   <div id="count" class="ol"></div>
   <div id="hint" class="ol"></div>
+  <div id="shop"><button id="shop1" class="shopb">1 SPIKES</button><button id="shop2" class="shopb">2 FENCE</button><button id="shop3" class="shopb">3 CANNON</button></div>
 </div>
 
 <div id="menu" class="overlay">
@@ -145,7 +153,8 @@
   <label class="ol"><input id="bots" type="checkbox" checked> FILL MY ROOM WITH BOTS</label>
   <div id="status" class="ol"></div>
   <div class="help ol">
-    <b>WASD</b> MOVE &nbsp; <b>SPACE</b> JUMP &nbsp; <b>J / CLICK</b> PUNCH &nbsp; <b>K / RIGHT CLICK</b> SPIT A COIN &nbsp; <b>HOLD L / SHIFT</b> SUCK<br>
+    <b>WASD</b> MOVE &nbsp; <b>SPACE</b> JUMP &nbsp; <b>J / CLICK</b> PUNCH (HOLD TO CHARGE) &nbsp; <b>K</b> CHOMP: BLOCK A PUNCH OR GRAB &amp; THROW<br>
+    <b>I / RIGHT CLICK</b> SPIT A COIN &nbsp; <b>HOLD L / SHIFT</b> SUCK A PIG &nbsp; <b>1 2 3</b> PIG UPGRADES (AT YOUR PIG) &nbsp; <b>T</b> TAUNT<br>
     EAT FALLING MONEY. BANK IT AT <b>YOUR PIG</b>: BIGGER LOADS BANK AT <b>x1.5, x2, x2.5</b>.<br>
     NO WALLS: <b>PUNCH PEOPLE OFF THE EDGE</b> TO GRAB A QUARTER OF THEIR MOUTH. THE FULLER THEY ARE, THE FURTHER THEY FLY.<br>
     INSIDE <b>YOUR PIG'S CIRCLE</b> YOUR FIST IS HUGE. GET HIT 3 TIMES AND YOUR <b>REVENGE GLOVE</b> TAKES EVERYTHING.<br>
@@ -178,6 +187,7 @@
   <div class="tb ol" data-k="32" style="right:calc(3vw + 96px);bottom:3vh">PUNCH</div>
   <div class="tb ol" data-k="64" style="right:3vw;bottom:calc(5vh + 96px)">SPIT</div>
   <div class="tb ol" data-k="128" style="right:calc(3vw + 96px);bottom:calc(3vh + 96px)">SUCK</div>
+  <div class="tb ol" data-k="256" style="right:calc(3vw + 192px);bottom:calc(4vh + 48px)">CHOMP</div>
 </div>
 
 <script type="importmap">{ "imports": { "three": "./js/three.module.js" } }</script>
@@ -185,7 +195,7 @@
   import * as THREE from 'three';
   window.THREE = THREE;
   // Bump BUILD on every release: it busts the browser cache for the scripts below.
-  const BUILD = 4;
+  const BUILD = 5;
   document.getElementById('build').textContent = 'BUILD ' + BUILD;
   for (const f of ['../js/peerjs.min.js', '../js/net.js', '../js/audio.js', 'js/shared3.js', 'js/sim3.js', 'js/view3.js', 'js/game3.js']) {
     const el = document.createElement('script');

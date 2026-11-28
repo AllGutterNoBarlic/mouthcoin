@@ -14,7 +14,8 @@ const Shared3 = (() => {
   const G = 30, RUN = 8.2, JUMP_V = 10.5;
 
   // Input bits
-  const LEFT = 1, RIGHT = 2, UP = 4, DOWN = 8, JUMP = 16, PUNCH = 32, SPIT = 64, SUCK = 128;
+  const LEFT = 1, RIGHT = 2, UP = 4, DOWN = 8, JUMP = 16, PUNCH = 32, SPIT = 64, SUCK = 128, CHOMP = 256;
+  const CHARGE_TIME = 0.75; // seconds to a full charge
 
   // Levels. pillar: solid you can jump onto. hole: a drain you fall into. w: spin speed (rad/s).
   const LEVELS = [
@@ -71,13 +72,16 @@ const Shared3 = (() => {
     return {
       x: sp[0], y: 0, z: sp[1], vx: 0, vy: 0, vz: 0, face: Math.atan2(-sp[0], -sp[1]), grounded: true,
       stun: 0, inv: 0, punchCd: 0, punchT: 0, spitCd: 0, lj: false, lp: false, ls: false,
-      carried: 0, turbo: 0, fell: false, suck: false,
+      carried: 0, turbo: 0, fell: false, suck: false, slot,
+      charge: 0, charging: false, pch: 0, chompT: 0, chompCd: 0, lc: false, held: false, holding: false,
     };
   }
 
-  // env: { lv, rot, grav, flush }
-  // Returns event bits: 1 jumped, 2 punched, 4 spat, 8 landed, 16 fell into the drain.
+  // env: { lv, rot, grav, flush, fence }   fence: bitmask of pigs with a fence up
+  // Returns event bits: 1 jumped, 2 punched, 4 spat, 8 landed, 16 fell, 32 chomped, 64 let go of a chomp.
   function stepPlayer(p, inp, env) {
+    // Being carried in someone's teeth: the host moves you. Nothing to simulate.
+    if (p.held) { p.lj = (inp & JUMP) !== 0; p.lp = (inp & PUNCH) !== 0; p.ls = (inp & SPIT) !== 0; p.lc = (inp & CHOMP) !== 0; p.charging = false; p.charge = 0; return 0; }
     const L = LEVELS[env.lv];
     let ev = 0;
     const wasGrounded = p.grounded;
@@ -88,6 +92,9 @@ const Shared3 = (() => {
     if (p.punchT > 0) p.punchT = Math.max(0, p.punchT - DT);
     if (p.spitCd > 0) p.spitCd = Math.max(0, p.spitCd - DT);
     if (p.turbo > 0) p.turbo = Math.max(0, p.turbo - DT);
+    if (p.chompT > 0) p.chompT = Math.max(0, p.chompT - DT);
+    if (p.chompCd > 0) p.chompCd = Math.max(0, p.chompCd - DT);
+    if (stunned || p.fell) { p.charging = false; p.charge = 0; }
 
     let mx = 0, mz = 0;
     if (!stunned && !p.fell) {
@@ -96,11 +103,13 @@ const Shared3 = (() => {
       if (mx && mz) { mx *= 0.7071; mz *= 0.7071; }
     }
     // SUCK plants your feet and opens your mouth wide.
-    p.suck = !stunned && !p.fell && (inp & SUCK) !== 0 && p.grounded;
+    p.suck = !stunned && !p.fell && !p.holding && (inp & SUCK) !== 0 && p.grounded;
     if ((mx || mz) && p.punchT <= 0) p.face = Math.atan2(mx, mz);
     if (p.suck) { mx = 0; mz = 0; }
     const fat = Math.min(1, p.carried / CAP);
-    const sp = p.turbo > 0 ? RUN * 1.55 : RUN * (1 - 0.42 * fat);
+    let sp = p.turbo > 0 ? RUN * 1.55 : RUN * (1 - 0.42 * fat);
+    if (p.charging) sp *= 0.45;   // winding up a haymaker
+    if (p.holding) sp *= 0.65;    // someone is in your mouth
     if (stunned) {
       const f = (p.grounded ? 16 : 3) * DT;
       p.vx = approach(p.vx, 0, f); p.vz = approach(p.vz, 0, f);
@@ -113,18 +122,31 @@ const Shared3 = (() => {
       p.vx = approach(p.vx, mx * sp, a); p.vz = approach(p.vz, mz * sp, a);
     }
 
-    const jp = (inp & JUMP) !== 0, pp = (inp & PUNCH) !== 0, ss = (inp & SPIT) !== 0;
+    const jp = (inp & JUMP) !== 0, pp = (inp & PUNCH) !== 0, ss = (inp & SPIT) !== 0, cc = (inp & CHOMP) !== 0;
     if (!stunned && !p.fell) {
       if (jp && !p.lj && p.grounded) { p.vy = JUMP_V * (1 - 0.12 * fat); p.grounded = false; ev |= 1; }
-      if (pp && !p.lp && p.punchCd <= 0) {
-        // The lunge punch: the spring glove launches you forward, live the whole way.
-        p.punchCd = 0.6; p.punchT = 0.24;
-        p.vx = Math.sin(p.face) * 15; p.vz = Math.cos(p.face) * 15;
-        ev |= 2;
+      // Punch: press to start winding up, release to lunge. A quick tap is a jab;
+      // holding charges a longer, harder haymaker (it fires by itself at full charge).
+      if (pp && !p.lp && p.punchCd <= 0 && !p.holding) { p.charging = true; p.charge = 0; }
+      if (p.charging) {
+        if (pp) p.charge = Math.min(1, p.charge + DT / CHARGE_TIME);
+        if (!pp || p.charge >= 1) {
+          p.charging = false;
+          p.pch = p.charge;
+          p.punchCd = 0.6 + 0.25 * p.charge; p.punchT = 0.24 + 0.14 * p.charge;
+          const v = 15 + 10 * p.charge;
+          p.vx = Math.sin(p.face) * v; p.vz = Math.cos(p.face) * v;
+          p.charge = 0;
+          ev |= 2;
+        }
       }
-      if (ss && !p.ls && p.spitCd <= 0 && p.carried >= 1) { p.spitCd = 0.32; p.carried -= 1; ev |= 4; }
+      if (ss && !p.ls && p.spitCd <= 0 && p.carried >= 1 && !p.holding) { p.spitCd = 0.32; p.carried -= 1; ev |= 4; }
+      // Chomp: snap your jaws. Parries a punch coming at your face, or grabs whoever
+      // is right in front of you (the host decides which).
+      if (cc && !p.lc && p.chompCd <= 0 && !p.holding) { p.chompT = 0.26; p.chompCd = 0.65; ev |= 32; }
     }
-    p.lj = jp; p.lp = pp; p.ls = ss;
+    if (!cc && p.lc) ev |= 64;
+    p.lj = jp; p.lp = pp; p.ls = ss; p.lc = cc;
 
     p.vy -= G * env.grav * DT;
     if (p.vy < -40) p.vy = -40;
@@ -141,7 +163,7 @@ const Shared3 = (() => {
       }
     }
 
-    // Solid things: the pillar's side, the eight pigs, the outer wall.
+    // Solid things: the pillar's side, the eight pigs, and fences around other people's pigs.
     let d = Math.hypot(p.x, p.z);
     if (L.pillar && p.y < L.pillar.h - 0.05 && d < L.pillar.r + PR) {
       const k = (L.pillar.r + PR) / (d || 1);
@@ -150,8 +172,10 @@ const Shared3 = (() => {
     for (let i = 0; i < 8; i++) {
       const b = bankPos(i, env.rot);
       const dx = p.x - b[0], dz = p.z - b[1], bd = Math.hypot(dx, dz);
-      if (bd < BANK_OBS + PR && bd > 0.0001) {
-        const k = (BANK_OBS + PR) / bd;
+      const fenced = env.fence && (env.fence & (1 << i)) && i !== p.slot && p.y < 1.5;
+      const r = fenced ? BANK_ZONE + PR * 0.5 : BANK_OBS + PR;
+      if (bd < r && bd > 0.0001) {
+        const k = r / bd;
         p.x = b[0] + dx * k; p.z = b[1] + dz * k;
       }
     }
@@ -190,7 +214,7 @@ const Shared3 = (() => {
     const gnd = groundAt(L, it.x, it.z);
     if (it.vy <= 0 && it.y <= gnd && prevY >= gnd - 0.6) {
       it.y = gnd; it.vx = 0; it.vz = 0; it.vy = 0; it.rest = true; it.restT = 0;
-      if (it.b === 2) it.b = 1;
+      if (it.b >= 2) it.b = 1;
       // Never come to rest inside a pig or a pillar's side where nobody can reach it.
       for (let i = 0; i < 8; i++) {
         const b = bankPos(i, env.rot), dx = it.x - b[0], dz = it.z - b[1], bd = Math.hypot(dx, dz);
@@ -212,7 +236,7 @@ const Shared3 = (() => {
   }
 
   return {
-    DT, R, WALL, PR, BANK_R, BANK_OBS, BANK_ZONE, CAP, LEFT, RIGHT, UP, DOWN, JUMP, PUNCH, SPIT, SUCK,
+    DT, R, WALL, PR, BANK_R, BANK_OBS, BANK_ZONE, CAP, LEFT, RIGHT, UP, DOWN, JUMP, PUNCH, SPIT, SUCK, CHOMP, CHARGE_TIME,
     LEVELS, ITEM_DEF, T_ANVIL, T_BOX, T_JACK, bankMult, typeForValue, bankAngle, bankPos, spawnPos, groundAt, rotate,
     newPlayerState, stepPlayer, stepItem, canReach, atHome,
   };

@@ -321,7 +321,26 @@ const View3 = (() => {
     const shield = mesh(new T.SphereGeometry(2.4, 24, 16), new T.MeshBasicMaterial({ color: 0x7fe0ff, transparent: true, opacity: 0.28, depthWrite: false }), 0, 1.5, 0, g);
     shield.visible = false;
     spin.add(g);
-    return { g, body, parts, zone, zoneFill, shield, color: -1, squash: 0 };
+    const spikes = new T.Group();
+    for (let k = 0; k < 7; k++) {
+      const a = -1.2 + k * 0.4, c = mesh(new T.ConeGeometry(0.16, 0.6, 8), toon(0xd8dde8), Math.sin(a) * 0.95, 2.35 - Math.abs(a) * 0.25, Math.cos(a) * 0.2 - 0.4, spikes);
+      c.rotation.z = -a * 0.6; c.rotation.x = -0.3;
+    }
+    for (let k = 0; k < 4; k++) { const c = mesh(new T.ConeGeometry(0.14, 0.5, 8), toon(0xd8dde8), (k - 1.5) * 0.5, 1.6, -1.45, spikes); c.rotation.x = -1.4; }
+    spikes.visible = false; body.add(spikes);
+    const cannon = new T.Group();
+    mesh(new T.CylinderGeometry(0.45, 0.5, 0.3, 14), toon(0x3a3f4b), 0, 0, 0, cannon);
+    const barrel = mesh(new T.CylinderGeometry(0.22, 0.28, 1.2, 12), toon(0x2a2e38), 0, 0.3, 0.35, cannon);
+    barrel.rotation.x = 1.1;
+    cannon.position.set(0, 2.75, -0.45); cannon.visible = false; body.add(cannon);
+    const fence = new T.Group();
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      mesh(new T.BoxGeometry(0.16, 1.1, 0.16), toon(0xa86b3c), Math.cos(a) * S.BANK_ZONE, 0.55, Math.sin(a) * S.BANK_ZONE, fence);
+    }
+    for (const h of [0.45, 0.9]) { const r = mesh(new T.TorusGeometry(S.BANK_ZONE, 0.06, 6, 48), toon(0xc98b52), 0, h, 0, fence); r.rotation.x = Math.PI / 2; }
+    fence.visible = false; g.add(fence);
+    return { g, body, parts, zone, zoneFill, shield, spikes, cannon, fence, color: -1, squash: 0 };
   }
 
   // owners: slot -> {bank, lock}
@@ -348,6 +367,10 @@ const View3 = (() => {
       pig.body.position.y = o ? 0 : 0;
       pig.body.rotation.z = o ? 0 : Math.sin(now * 0.001 + i) * 0.03;
       pig.shield.visible = !!(o && o.lock);
+      pig.spikes.visible = !!(o && o.upg & 1);
+      pig.fence.visible = !!(o && o.upg & 2);
+      pig.cannon.visible = !!(o && o.upg & 4);
+      if (pig.cannon.visible) pig.cannon.rotation.y = Math.sin(now * 0.0015 + i) * 0.9;
       if (o) { pig.zone.material.opacity = o.home ? 0.75 + Math.sin(now * 0.012) * 0.2 : 0.55; pig.zoneFill.material.opacity = o.home ? 0.26 : 0.12; }
       if (pig.shield.visible) pig.shield.material.opacity = 0.22 + Math.sin(now * 0.008) * 0.08;
     }
@@ -480,15 +503,23 @@ const View3 = (() => {
     // Mouth opening
     if (m.chomp > 0) m.chomp -= dt;
     if (m.spit > 0) m.spit -= dt;
+    const charging = d.fl & 16384, chomping = d.fl & 32768, held = d.fl & 65536, holding = d.fl & 131072;
+    if (chomping && !m.chompOn) m.chompA = 0.26;
+    m.chompOn = !!chomping;
+    if (m.chompA > 0) m.chompA -= dt;
     let open = 0.12;
-    if (stunned) open = 0.7;
+    if (held) open = 0.8;
+    else if (m.chompA > 0) open = m.chompA > 0.15 ? 1.0 : -0.04;
+    else if (holding) open = 0.42;
+    else if (charging) open = 0.05;
+    else if (stunned) open = 0.7;
     else if (sucking) open = 0.95 + Math.sin(now * 0.04) * 0.06;
     else if (dep) open = 0.55 + Math.abs(Math.sin(now * 0.025)) * 0.35;
     else if (m.spit > 0) open = 0.75;
     else if (m.chomp > 0) open = ((now / 55) | 0) % 2 ? 0.6 : 0.05;
     else if (d.fl & 4) open = 0.55;
     else if (!grounded) open = 0.35;
-    m.open += (open - m.open) * Math.min(1, dt * 22);
+    m.open += (open - m.open) * Math.min(1, dt * (m.chompA > 0 ? 45 : 22));
     m.hinge.rotation.x = -m.open;
     m.tongue.position.z = 0.15 + (sucking ? Math.sin(now * 0.03) * 0.08 : 0);
     // Googly pupils
@@ -498,11 +529,11 @@ const View3 = (() => {
       else e.position.set(Math.sin(now * 0.003 + slot) * 0.03, -0.02 + Math.sin(m.walk * 0.5) * 0.02, 0.17);
     }
     // Glove
-    m.glove.visible = !!(d.fl & 4) || !!(d.fl & 8192 && !(d.fl & 2));
-    m.glove.scale.setScalar(d.fl & 4 ? 1 : 0.55);
+    m.glove.visible = !!(d.fl & 4) || !!charging || !!(d.fl & 8192 && !(d.fl & 2));
+    m.glove.scale.setScalar(d.fl & 4 ? 1 : charging ? 0.55 + (d.charge || 0) * 0.6 : 0.55);
     if (m.glove.visible) {
-      // At home the glove pokes out of the mouth, ready; on a punch it shoots out.
-      m.glove.position.set(0, 0.08, d.fl & 4 ? 0.2 : -0.35);
+      // At home the glove pokes out of the mouth, ready; charging pulls it back; a punch shoots it out.
+      m.glove.position.set(0, 0.08, d.fl & 4 ? 0.2 : charging ? -0.6 : -0.35);
       const big = d.fl & (1024 | 4096) ? 1.6 : d.fl & 8192 ? 1.9 : 1;
       m.fist.scale.set(big, big * 0.9, big * 1.1);
     }
@@ -524,7 +555,15 @@ const View3 = (() => {
       m.aura.scale.setScalar(1 + fat * 0.4);
     }
     if (!grounded && !stunned) m.bob.rotation.x = -0.15; else m.bob.rotation.x = 0;
-    if (stunned) m.bob.rotation.z = Math.sin(now * 0.03) * 0.2; else m.bob.rotation.z = 0;
+    if (held) { m.bob.rotation.z = 1.25 + Math.sin(now * 0.04) * 0.25; m.legs[0].rotation.x = Math.sin(now * 0.05) * 1.2; m.legs[1].rotation.x = -Math.sin(now * 0.05) * 1.2; }
+    else if (stunned) m.bob.rotation.z = Math.sin(now * 0.03) * 0.2; else m.bob.rotation.z = 0;
+    // Winding up: trembling, swelling, leaning back
+    if (charging) {
+      const c = d.charge || 0;
+      m.bob.position.x = (Math.random() - 0.5) * 0.1 * c; m.bob.position.z = -0.15 * c;
+      m.head.scale.multiplyScalar(1 + 0.25 * c);
+      m.aura.visible = true; m.aura.material.color.setHex(0xff2a3a); m.aura.material.opacity = 0.1 + 0.25 * c;
+    } else { m.bob.position.x = 0; m.bob.position.z = 0; }
   }
 
   // ---------------------------------------------------------------- items
@@ -695,7 +734,7 @@ const View3 = (() => {
   }
 
   // ---------------------------------------------------------------- frame
-  let shake = 0;
+  let shake = 0, cine = null;
   function addShake(s) { shake = Math.max(shake, s); }
   function render(now, dt, flush, focus) {
     if (shadows.userData.n != null) { shadows.count = shadows.userData.n; shadows.instanceMatrix.needsUpdate = true; shadows.userData.n = 0; }
@@ -719,8 +758,15 @@ const View3 = (() => {
       swirl.rotation.z += dt * (flush ? 4 : 1);
     }
     // Ease the camera slightly toward the local player so the far side isn't tiny.
-    const fx = focus ? focus[0] * 0.18 : 0, fz = focus ? focus[1] * 0.12 : 0;
+    let fx = focus ? focus[0] * 0.18 : 0, fz = focus ? focus[1] * 0.12 : 0;
     camera.position.set(camBase.x + fx, camBase.y, camBase.z + fz);
+    if (cine) {
+      cine.t += dt;
+      const k = Math.sin(Math.min(1, cine.t / cine.dur) * Math.PI) * 0.62;
+      camera.position.lerp(v3.set(cine.x, cine.y + 9, cine.z + 10), k);
+      fx += (cine.x - fx) * k; fz += (cine.z - fz) * k;
+      if (cine.t >= cine.dur) cine = null;
+    }
     if (shake > 0.01) {
       camera.position.x += (Math.random() - 0.5) * shake;
       camera.position.y += (Math.random() - 0.5) * shake;
@@ -746,6 +792,7 @@ const View3 = (() => {
     COLORS, CSS, init, level, updatePigs, bumpPig, mouth, removeMouth, updateMouth, chomp, spitAnim,
     updateItems, addShadow, burst, lob, addShake, render, project, pigWorld,
     mouths: () => mouths,
+    cinematic: (x, y, z, dur) => { cine = { x, y, z, dur: dur || 1.2, t: 0 }; },
     debugCam: (c) => { debugCam = c; },
   };
 })();
