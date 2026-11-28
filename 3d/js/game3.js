@@ -5,13 +5,14 @@
   const EV = Sim3.EV, IT = Sim3.ITEMS;
   const $ = (id) => document.getElementById(id);
   const CSS = V.CSS;
-  Net.setup({ id: 'mouthcoin3d', proto: 5, Room: Sim3.Room });
+  Net.setup({ id: 'mouthcoin3d', proto: 6, Room: Sim3.Room });
 
   const WORDS = ['POW!', 'BONK!', 'OOF!', 'YOINK!', 'SLAP!', 'WHAM!', 'RUDE!', 'THWACK!', 'BOING!', 'EAT IT!', 'SPLAT!', 'BAM!'];
   const EVN = {
     [EV.MONSOON]: ['MONEY MONSOON', "IT'S RAINING CASH"], [EV.MOON]: ['MOON GRAVITY', 'BOING BOING BOING'],
     [EV.ANVIL]: ['ANVIL SEASON', 'WATCH THE RED RINGS'], [EV.FRENZY]: ['FINAL FRENZY', 'DOUBLE RAIN. DOUBLE SUCK.'],
     [EV.FLUSH]: ['FLUSH!', 'GET AWAY FROM THE DRAIN'],
+    [EV.MOUTH]: ['THE MOUTH IS HUNGRY', 'GET OFF ITS LIPS!'],
   };
   const ITN = {
     [IT.PENNY]: ['A PENNY', 'YOU ARE WINNING. THIS IS YOUR PRIZE.'],
@@ -36,7 +37,10 @@
   let menuAcc = 0, menuId = -1, feed = [], hintT = 0;
   const nm = (slot) => (roster.has(slot) ? roster.get(slot).name : '???');
   const isMe = (slot) => slot === mySlot;
-  const env = () => ({ lv, rot, grav: evId === EV.MOON ? 0.45 : 1, flush });
+  let teamsMode = false, tilt = [0, 0], mo = 0, mw = 0, sm = [0, 4, 4, 4, -1];
+  const TEAMC = ['#ff3a4a', '#3a8bff'], TEAMN = ['RED', 'BLUE'];
+  function teamArr() { if (!teamsMode) return null; const a = [-1, -1, -1, -1, -1, -1, -1, -1]; for (const [sl, r] of roster) a[sl] = r.team; return a; }
+  const env = () => ({ lv, rot, grav: evId === EV.MOON ? 0.45 : 1, flush, tm: teamArr(), tilt, mo });
 
   const TAUNTS = ['COME AT ME', 'MMM MONEY', 'BROKE!', 'NYEH NYEH', 'YUM YUM', 'IS THAT ALL?', 'BOOP', 'GET CHOMPED', 'MY PIG > YOUR PIG', 'CRY ABOUT IT', 'BLEHHH', 'TOO SLOW'];
 
@@ -128,7 +132,7 @@
       seen.add(a[0]);
       const old = roster.get(a[0]);
       if (announce && (!old || old.name !== a[1])) pushFeed(a[1] + ' WADDLED IN', CSS[a[0]]);
-      roster.set(a[0], { name: a[1], bot: !!a[2], wins: a[3], stars: a[4] });
+      roster.set(a[0], { name: a[1], bot: !!a[2], wins: a[3], stars: a[4], team: a[5] == null ? -1 : a[5] });
     }
     for (const slot of [...roster.keys()]) {
       if (seen.has(slot)) continue;
@@ -148,6 +152,7 @@
       else if (m.t === 'items') { for (const it of m.a) items.set(it[0], mkItem(it)); }
       else if (m.t === 'roster') { hostSlot = m.h; setRoster(m.r, true); }
       else if (m.t === 'round') onRound(m);
+      else if (m.t === 'mg') { showResults(null); items.clear(); lastCount = -1; banner('STAR SCRAMBLE!', 'GRAB THE STAR. BE HOLDING IT WHEN TIME RUNS OUT.', '#ffd23f', 4); say('star scramble!'); }
       else if (m.t === 'rres' || m.t === 'mres') onResults(m);
       else if (m.t === 'nope') { toast('NOT ENOUGH MONEY IN YOUR PIG'); Sfx.honk(); }
     },
@@ -168,7 +173,7 @@
   function recoverRoom() {
     const humans = [...roster].filter((e) => !e[1].bot && e[0] !== hostSlot).map((e) => e[0]).sort((x, y) => x - y);
     const players = [...roster].filter((e) => e[0] !== hostSlot).map((e) => ({
-      slot: e[0], name: e[1].name, bot: e[1].bot, wins: e[1].wins || 0, stars: e[1].stars || 0, total: 0,
+      slot: e[0], name: e[1].name, bot: e[1].bot, wins: e[1].wins || 0, stars: e[1].stars || 0, total: 0, team: e[1].team,
       bank: latest.has(e[0]) ? latest.get(e[0]).bank : 0,
     }));
     const rd = phase === 0 ? round : phase === 1 ? Math.min(round + 1, 2) : 0;
@@ -176,7 +181,7 @@
     banner('THE HOST LEFT!', 'FINDING A NEW ONE. HANG ON...', '#ff4d5a', 40);
     Net.recover({
       code: roomCode, name: nm(mySlot), slot: mySlot, rank: Math.max(0, humans.indexOf(mySlot)),
-      pub: roomPub, bots: roomBots, restore: { phase, timeLeft, round: rd, players },
+      pub: roomPub, bots: roomBots, restore: { phase, timeLeft, round: rd, lv: phase === 0 ? lv : -1, teams: teamsMode, players },
     });
   }
 
@@ -188,10 +193,12 @@
     for (const s of [...V.mouths().keys()]) V.removeMouth(s);
     setRoster(m.r, false);
     items.clear();
-    phase = m.ph; timeLeft = m.tl; round = m.rd; lv = m.lv; rot = 0;
+    phase = m.ph; timeLeft = m.tl; round = m.rd; lv = m.lv; rot = 0; teamsMode = !!m.teams;
+    S.setLevel(lv);
     V.level(lv);
     Sfx.setStyle(lv);
     me = S.newPlayerState(mySlot, 0);
+    me.team = roster.has(mySlot) ? roster.get(mySlot).team : -1;
     prev = [me.x, me.y, me.z]; err = [0, 0, 0];
     pending = []; seq = 0; snaps = []; latest = new Map(); tOffset = null;
     feed = []; renderFeed(); gain = 0; combo = 0; hintT = 16; lastSec = -1;
@@ -211,6 +218,8 @@
 
   function onRound(m) {
     round = m.rd; lv = m.lv;
+    S.setLevel(lv);
+    tilt = [0, 0]; mo = 0;
     V.level(lv);
     Sfx.setStyle(lv);
     items.clear();
@@ -300,7 +309,12 @@
         if (ring && was && (wanted || isMe(by) && lost >= 60 || isMe(slot) && lost >= 60)) { V.cinematic(was.x, Math.max(-2, was.y), was.z, 1.3); letterbox(1.3); }
         if (ring && (isMe(by) || isMe(slot) || wanted)) say('ring out!');
         if (!ring && isMe(slot)) say('flushed!');
-        if (!ring) {
+        if (ring === 2) {
+          Sfx.thud(1); Sfx.honk();
+          V.burst(0, 0.5, 0, 24, 0xc23a5a, 6, 6, 0.6, 15);
+          floatText('GULP!', 0, 2, 0, '#ff4d5a', 44, 1.2);
+          if (isMe(slot)) say('gulp!');
+        } else if (!ring) {
           Sfx.flush();
           V.burst(0, -1, 0, 20, 0x6fd3ff, 6, 6, 0.6, 15);
           floatText('FLUSHED!', 0, 1.5, 0, '#6fd3ff', 36, 1.2);
@@ -311,10 +325,10 @@
           if (stolen > 0) floatText('+$' + stolen, p[0], p[1] + 2.4, p[2], '#8dff7a', 28, 1.6);
           V.addShake(isMe(by) || isMe(slot) ? 0.8 : 0.3);
         }
-        const what = ring ? 'KNOCKED OFF' : 'FLUSHED';
-        if (isMe(slot)) banner(ring ? 'YOU FELL OFF!' : 'FLUSHED!', lost > 0 ? (stolen ? nm(by) + ' GRABBED $' + stolen + '. THE REST RAINS BACK.' : '$' + lost + ' RAINS BACK DOWN. GO GET IT.') : 'AT LEAST YOUR MOUTH WAS EMPTY', '#6fd3ff', 2.8);
+        const what = ring === 2 ? 'EATEN BY THE MOUTH' : ring ? 'KNOCKED OFF' : 'FLUSHED';
+        if (isMe(slot)) banner(ring === 2 ? 'GULPED!' : ring ? 'YOU FELL OFF!' : 'FLUSHED!', lost > 0 ? (stolen ? nm(by) + ' GRABBED $' + stolen + '. THE REST RAINS BACK.' : '$' + lost + ' RAINS BACK DOWN. GO GET IT.') : 'AT LEAST YOUR MOUTH WAS EMPTY', '#6fd3ff', 2.8);
         else if (isMe(by)) { banner('RING OUT!', stolen ? 'YOU GRABBED $' + stolen : 'SEE YA', '#ffd23f', 2.2); Sfx.star(); }
-        pushFeed((by >= 0 && ring ? nm(by) + ' KNOCKED ' + nm(slot) + ' OFF' : nm(slot) + ' GOT ' + what) + (lost > 0 ? ' ($' + lost + ')' : ''), by >= 0 ? CSS[by] : '#6fd3ff');
+        pushFeed((by >= 0 && ring === 1 ? nm(by) + ' KNOCKED ' + nm(slot) + ' OFF' : nm(slot) + ' GOT ' + what) + (lost > 0 ? ' ($' + lost + ')' : ''), by >= 0 ? CSS[by] : '#6fd3ff');
         break;
       }
       case 's': {
@@ -326,6 +340,22 @@
         break;
       }
       case 'x': onItem(a); break;
+      case 'sl0': Sfx.box(); Sfx.alarm(); pushFeed(nm(a[1]) + ' PULLED THE LEVER', CSS[a[1]]); break;
+      case 'sl': {
+        const [, by, r0, r1, r2, out] = a;
+        const msg = { coins: ['JACKPOT!', 'IT RAINS MONEY'], pigs: ['PIG PIG PIG!', nm(by) + "'S PIG GETS $120"], anvils: ['ANVILS!', 'FOR EVERYONE BUT ' + nm(by)], mouths: ['MOUTH MOUTH MOUTH!', nm(by) + ' GETS A GOLDEN MOUTH'], lemons: ['LEMONS.', 'AN ANVIL. FOR ' + nm(by) + '.'], pair: ['A PAIR!', 'A LITTLE SHOWER OF COINS'], none: ['NOTHING', 'THE HOUSE WINS'] }[out] || ['?', ''];
+        banner(msg[0], msg[1], out === 'none' || out === 'lemons' ? '#c9c3d6' : '#ffd23f', 2.6);
+        if (out === 'none' || out === 'lemons') Sfx.honk(); else { Sfx.star(); say(msg[0].toLowerCase()); }
+        void r0; void r1; void r2;
+        break;
+      }
+      case 'mg': { const p = pos3(a[1]); Sfx.star(); floatText('GOT THE STAR!', p[0], p[1] + 3.4, p[2], '#ffd23f', 28, 1.2); if (isMe(a[1])) banner('YOU HAVE THE STAR!', 'RUN. DODGE. SURVIVE.', '#ffd23f', 2); break; }
+      case 'mx': { const p = pos3(a[1]); floatText('DROPPED IT!', p[0], p[1] + 3.4, p[2], '#ff4d5a', 26, 1); break; }
+      case 'ms': {
+        if (a[1] >= 0) { banner(nm(a[1]) + ' WINS THE STAR!', '', '#ffd23f', 3); say(nm(a[1]).toLowerCase() + ' wins the star!'); Sfx.star(); }
+        else banner('NOBODY HELD THE STAR', '', '#c9c3d6', 2.5);
+        break;
+      }
       case 'c': {
         const [, who, att, x, y, z, stolen] = a;
         Sfx.parry(); V.addShake(isMe(who) || isMe(att) ? 0.6 : 0.15);
@@ -440,7 +470,10 @@
     const tm = m.k * TICK_MS, sample = tm - lastSnapAt;
     if (tOffset === null || Math.abs(sample - tOffset) > 300) tOffset = sample;
     else tOffset += (sample - tOffset) * 0.05;
-    if (m.lv !== lv) { lv = m.lv; V.level(lv); Sfx.setStyle(lv); }
+    if (m.lv !== lv) { lv = m.lv; S.setLevel(lv); V.level(lv); Sfx.setStyle(lv); }
+    if (m.tt) tilt = m.tt;
+    mo = m.mo || 0; mw = m.mw || 0; if (m.sm) sm = m.sm;
+    V.setLevelState({ tilt, mo, mw, sm });
     round = m.rd; phase = m.ph; timeLeft = m.tl; intro = m.it;
     evId = m.ev ? m.ev[0] : 0; evT = m.ev ? m.ev[1] : 0;
     frenzy = !!m.fz; flush = !!m.fl;
@@ -527,10 +560,11 @@
     if (m.t === 'rres') {
       h += '<h2>LEVEL ' + (m.rd + 1) + ' DONE!</h2>';
       const w = m.rank.find((r) => r[0] === m.win);
-      h += '<div class="win">' + (w ? '<span style="color:' + CSS[w[0]] + '">' + esc(w[1]) + "</span>'S PIG WINS &#9733;" : 'NOBODY BANKED A CENT. WOW.') + '</div>';
+      if (m.totals) h += '<div class="win"><span style="color:' + TEAMC[0] + '">RED $' + m.totals[0] + '</span> VS <span style="color:' + TEAMC[1] + '">BLUE $' + m.totals[1] + '</span><br>' + (m.tw >= 0 ? '<span style="color:' + TEAMC[m.tw] + '">' + TEAMN[m.tw] + '</span> TEAM WINS &#9733;' : 'A TIE!') + '</div>';
+      else h += '<div class="win">' + (w ? '<span style="color:' + CSS[w[0]] + '">' + esc(w[1]) + "</span>'S PIG WINS &#9733;" : 'NOBODY BANKED A CENT. WOW.') + '</div>';
       h += '<table>' + m.rank.map((r, i) => '<tr><td>' + (i + 1) + '.</td><td style="color:' + CSS[r[0]] + '">' + esc(r[1]) + '</td><td class="n">$' + r[2] + '</td><td class="n">' + '&#9733;'.repeat(r[3]) + '</td></tr>').join('') + '</table>';
       h += '<div class="bonus" id="bonusline"></div>';
-      const nxt = m.rd + 1 < S.LEVELS.length ? 'NEXT: ' + S.LEVELS[m.rd + 1].name : 'FINAL RESULTS NEXT';
+      const nxt = m.next >= 0 ? 'STAR SCRAMBLE, THEN: ' + S.LEVELS[m.next].name : 'FINAL RESULTS NEXT';
       h += '<div class="next">' + nxt + ' IN <span id="rescount"></span></div>';
       p.innerHTML = h;
       if (m.bonus) {
@@ -544,7 +578,8 @@
     } else {
       const w = m.rank.find((r) => r[0] === m.win);
       h += '<h2>MATCH OVER!</h2>';
-      h += '<div class="win">' + (w ? '<span style="color:' + CSS[w[0]] + '">' + esc(w[1]) + '</span> IS THE BIGGEST MOUTH' : 'EVERYONE LOSES') + '</div>';
+      if (m.tstars) h += '<div class="win">' + (m.tw >= 0 ? '<span style="color:' + TEAMC[m.tw] + '">' + TEAMN[m.tw] + ' TEAM</span> WINS THE MATCH' : 'THE TEAMS TIED') + ' (' + m.tstars[0] + ' VS ' + m.tstars[1] + ' STARS)</div>';
+      else h += '<div class="win">' + (w ? '<span style="color:' + CSS[w[0]] + '">' + esc(w[1]) + '</span> IS THE BIGGEST MOUTH' : 'EVERYONE LOSES') + '</div>';
       h += '<table>' + m.rank.map((r, i) => '<tr><td>' + (i + 1) + '.</td><td style="color:' + CSS[r[0]] + '">' + esc(r[1]) + '</td><td class="n">' + '&#9733;'.repeat(r[2]) + (r[2] ? '' : '-') + '</td><td class="n">$' + r[3] + '</td></tr>').join('') + '</table>';
       h += '<div class="next">NEW MATCH IN <span id="rescount"></span></div>';
       p.innerHTML = h;
@@ -656,8 +691,8 @@
       if (!inGame) { if (it.rest && it.restT > 2.5) items.delete(it.id); continue; }
       if (it.y < -6) { items.delete(it.id); continue; }
       // Hide money the moment we touch it; the host confirms a beat later.
-      if (me && me.stun <= 0 && !me.fell && !it.pred && it.t !== S.T_ANVIL && it.b !== 2 && it.arm <= 0 && phase === 0 &&
-          (it.t === S.T_BOX || (fl & 512) || me.carried < S.CAP) && S.canReach(me, it, reach)) {
+      if (me && me.stun <= 0 && !me.fell && !it.pred && it.t !== S.T_ANVIL && it.b !== 2 && it.b !== 3 && it.arm <= 0 && (phase === 0 || (phase === 3 && it.t === S.T_STAR)) &&
+          (it.t === S.T_BOX || it.t === S.T_STAR || (fl & 512) || me.carried < S.CAP) && S.canReach(me, it, reach)) {
         it.pred = true; it.hid = now + 600;
         if (reach > 1.5) V.lob(it.x, it.y + 0.3, it.z, me.x, me.y + 1.3, me.z, it.t === 3 ? 0x55e0ff : 0xffd23f, 0.2);
         myPickup(it);
@@ -721,7 +756,8 @@
           focus = [d.x, d.z];
         } else d = remote(slot, rt);
         if (!d) continue;
-        d.leader = slot === lead;
+        d.leader = slot === lead && !teamsMode;
+        d.team = teamsMode && roster.has(slot) ? roster.get(slot).team : -1;
         V.updateMouth(slot, d, now, dt);
         if (d.y > -2) V.addShadow(d.x, d.z, d.y, lv, 1.6 + Math.min(1, d.carried / S.CAP) * 0.6);
         // name tag
@@ -769,24 +805,26 @@
   function hud(dt) {
     const tl = Math.max(0, Math.ceil(timeLeft));
     const t = $('timer');
-    if (phase === 0) {
+    if (phase === 0 || phase === 3) {
       t.style.display = 'block';
       const tt = t.querySelector('.t');
       const s = ((tl / 60) | 0) + ':' + String(tl % 60).padStart(2, '0');
       if (tt.textContent !== s) tt.textContent = s;
       tt.className = 't' + (tl <= 10 && intro <= 0 ? ' low' : '');
-      const lvText = 'LEVEL ' + (round + 1) + '/3: ' + S.LEVELS[lv].name;
+      const lvText = phase === 3 ? 'STAR SCRAMBLE: HOLD THE STAR!' : 'LEVEL ' + (round + 1) + '/3: ' + S.LEVELS[lv].name;
       if (t.querySelector('.lv').textContent !== lvText) t.querySelector('.lv').textContent = lvText;
       const ev = evId && EVN[evId] ? EVN[evId][0] + ' ' + Math.ceil(evT) : frenzy ? 'FINAL FRENZY: DOUBLE EVERYTHING' : '';
       if (t.querySelector('.ev').textContent !== ev) t.querySelector('.ev').textContent = ev;
     } else t.style.display = 'none';
     // Countdown at the start of each level
     const c = $('count');
-    if (phase === 0 && intro > 0) {
+    if (phase === 3 && intro > 0) { const n = Math.ceil(intro); if (n !== lastCount) { lastCount = n; Sfx.count(false); c.textContent = n; } }
+    else if (phase === 3 && lastCount > 0) { lastCount = 0; c.textContent = 'GO!'; Sfx.count(true); setTimeout(() => { if (lastCount === 0) c.textContent = ''; }, 700); }
+    else if (phase === 0 && intro > 0) {
       const n = Math.ceil(intro);
       if (n !== lastCount) { if (lastCount <= 0) say(S.LEVELS[lv].name.toLowerCase()); lastCount = n; Sfx.count(false); c.textContent = n; banner(S.LEVELS[lv].name, S.LEVELS[lv].sub, '#ffd23f', 3); }
     } else if (lastCount > 0 && phase === 0) { lastCount = 0; c.textContent = 'CHOMP!'; Sfx.count(true); setTimeout(() => { if (lastCount === 0) c.textContent = ''; }, 700); }
-    else if (phase !== 0) c.textContent = '';
+    else if (phase !== 0 && phase !== 3) c.textContent = '';
     const mine = latest.get(mySlot);
     const carried = me ? me.carried : 0, fl = mine ? mine.fl : 0;
     const bm = S.bankMult(carried);
@@ -830,7 +868,13 @@
       return '<div class="r' + (e[0] === mySlot ? ' me' : '') + '"><span style="color:' + (e[0] === mySlot ? '#fff' : CSS[e[0]]) + '">' + esc(r.name) + '</span>' +
         '<span class="st">' + (r.stars ? '&#9733;' + r.stars : '') + '</span><span>$' + e[1].bank + '</span><span class="dot" style="background:' + CSS[e[0]] + '"></span></div>';
     }).join('');
-    if ($('board').innerHTML !== html) $('board').innerHTML = html;
+    let teamHtml = '';
+    if (teamsMode) {
+      const tt = [0, 0];
+      for (const e of rows) { const r = roster.get(e[0]); if (r.team >= 0) tt[r.team] += e[1].bank; }
+      teamHtml = '<div class="r" style="font-size:22px"><span style="color:' + TEAMC[0] + '">RED $' + tt[0] + '</span><span style="color:' + TEAMC[1] + '">BLUE $' + tt[1] + '</span></div>';
+    }
+    if ($('board').innerHTML !== teamHtml + html) $('board').innerHTML = teamHtml + html;
     // Banner fade, feed fade
     if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) $('banner').style.opacity = 0; }
     let ch = false;
@@ -839,11 +883,13 @@
     if (ch) renderFeed();
     // Context hint along the bottom
     let hint = '';
+    if (phase === 3 && me) hint = latest.get(mySlot) && latest.get(mySlot).fl & 524288 ? '<b>YOU HAVE THE STAR.</b> DON\'T GET HIT.' : 'GRAB THE STAR, OR <b>PUNCH WHOEVER HAS IT</b>';
     if (phase === 0 && me) {
       const b = V.pigWorld(mySlot, rot), atOwn = Math.hypot(me.x - b[0], me.z - b[1]) < S.BANK_ZONE;
       let atOther = -1;
       for (let i = 0; i < 8; i++) { if (i === mySlot || !roster.has(i)) continue; const p = V.pigWorld(i, rot); if (Math.hypot(me.x - p[0], me.z - p[1]) < S.BANK_ZONE) atOther = i; }
       if (atOther >= 0 && !(fl & 64)) hint = 'HOLD <b>L / SHIFT</b> TO SUCK ' + esc(nm(atOther)) + "'S PIG. CAREFUL: IT'S THEIR HOME TURF";
+      else if (S.LEVELS[lv].pillar && S.LEVELS[lv].pillar.slots && Math.hypot(me.x, me.z) < 4.5 && sm[0] === 0) hint = '<b>PUNCH THE SLOT MACHINE</b> TO PULL THE LEVER';
       else if (atOwn && carried === 0) hint = '<b>HOME TURF</b>: BIG FIST HERE. <b>1 2 3</b> BUY PIG UPGRADES';
       else if (fl & 64) hint = 'SLURRRRP...';
       else if (fl & 4096) hint = '<b>REVENGE GLOVE</b>: PUNCH SOMEONE FAT FOR EVERYTHING THEY CARRY';
@@ -902,6 +948,7 @@
       req.code = codeEl.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (req.code.length !== 4) return setStatus('ROOM CODES ARE 4 CHARACTERS');
     }
+    Sim3.setTeams(mode === 'create' && $('teams').checked);
     connect(req);
   }
   function togglePause(force) {

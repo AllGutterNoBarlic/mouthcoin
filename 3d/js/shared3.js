@@ -22,7 +22,17 @@ const Shared3 = (() => {
     { name: 'THE GIANT COIN', sub: 'A FOUNTAIN. HOW CLASSY.', pillar: { r: 1.9, h: 1.1 }, hole: 0, w: 0 },
     { name: 'THE LAZY SUSAN', sub: 'THE WHOLE TABLE SPINS', pillar: { r: 1.6, h: 1.5 }, hole: 0, w: 0.2 },
     { name: 'THE DRAIN', sub: "DON'T GET FLUSHED", pillar: null, hole: 2.6, w: 0, flush: true },
+    { name: 'THE CONVEYOR', sub: 'THE FLOOR IS MOVING. OBVIOUSLY.', pillar: null, hole: 0, w: 0,
+      belts: [{ z0: -6.4, z1: -2.2, v: 4.6 }, { z0: 2.2, z1: 6.4, v: -4.6 }] },
+    { name: 'THE SEESAW', sub: 'IT TIPS TOWARD THE FATTEST SIDE', pillar: null, hole: 0, w: 0, seesaw: true },
+    { name: 'THE SLOT MACHINE', sub: 'PUNCH THE MACHINE. FEEL LUCKY.', pillar: { r: 1.8, h: 2.8, slots: true }, hole: 0, w: 0 },
+    { name: 'THE BIG MOUTH', sub: 'IT GETS HUNGRY', pillar: null, hole: 0, w: 0, mouth: 3.3 },
+    { name: 'PIG STAMPEDE', sub: 'THE PIGS ARE LOOSE. CHASE YOURS.', pillar: null, hole: 0, w: 0.32, wander: true },
   ];
+  // The level being played. Host and guests set it at the start of each level; the
+  // roaming pigs of Pig Stampede need it to know where every pig is.
+  let curL = LEVELS[0];
+  function setLevel(lv) { curL = LEVELS[lv] || LEVELS[0]; }
 
   // Items: coin, cash stack, gold bar, gem, anvil, mystery box
   const ITEM_DEF = [
@@ -33,8 +43,9 @@ const Shared3 = (() => {
     { g: 40, term: 45, val: 0 },
     { g: 10, term: 2.4, val: 0 },
     { g: 9, term: 3.4, val: 100 },
+    { g: 12, term: 6, val: 0 },
   ];
-  const T_ANVIL = 4, T_BOX = 5, T_JACK = 6;
+  const T_ANVIL = 4, T_BOX = 5, T_JACK = 6, T_STAR = 7;
   // Bank bonus: the bigger the load you bring home in one trip, the more it's worth.
   function bankMult(carried) { return carried >= CAP ? 2.5 : carried >= 100 ? 2 : carried >= 50 ? 1.5 : 1; }
 
@@ -43,20 +54,24 @@ const Shared3 = (() => {
 
   // Pigs sit evenly around the rim; slot 0 is at the back, facing the camera.
   function bankAngle(slot, rot) { return -Math.PI / 2 + slot * Math.PI / 4 + rot; }
+  // Pigs normally sit on the rim; in Pig Stampede they also wander in and out.
+  function bankRadius(slot, rot) { return curL.wander ? BANK_R - 2.5 + 2.5 * Math.cos(rot * 2.2 + slot * 1.7) : BANK_R; }
   function bankPos(slot, rot) {
-    const a = bankAngle(slot, rot);
-    return [Math.cos(a) * BANK_R, Math.sin(a) * BANK_R];
+    const a = bankAngle(slot, rot), r = bankRadius(slot, rot);
+    return [Math.cos(a) * r, Math.sin(a) * r];
   }
   function spawnPos(slot, rot) {
-    const a = bankAngle(slot, rot);
-    return [Math.cos(a) * (BANK_R - 3.1), Math.sin(a) * (BANK_R - 3.1)];
+    const a = bankAngle(slot, rot), r = Math.max(2, bankRadius(slot, rot) - 3.1);
+    return [Math.cos(a) * r, Math.sin(a) * r];
   }
 
   // Height of the floor under (x, z). -Infinity means there is no floor (the drain).
-  function groundAt(L, x, z) {
+  // mo: how far the Big Mouth is open (0..1)
+  function groundAt(L, x, z, mo) {
     const d = Math.hypot(x, z);
     if (d > R + 0.15) return -Infinity; // off the edge
     if (L.hole && d < L.hole) return -Infinity;
+    if (L.mouth && mo > 0.05 && d < L.mouth * mo) return -Infinity;
     if (L.pillar && d < L.pillar.r) return L.pillar.h;
     return 0;
   }
@@ -72,12 +87,14 @@ const Shared3 = (() => {
     return {
       x: sp[0], y: 0, z: sp[1], vx: 0, vy: 0, vz: 0, face: Math.atan2(-sp[0], -sp[1]), grounded: true,
       stun: 0, inv: 0, punchCd: 0, punchT: 0, spitCd: 0, lj: false, lp: false, ls: false,
-      carried: 0, turbo: 0, fell: false, suck: false, slot,
+      carried: 0, turbo: 0, fell: false, suck: false, slot, team: -1,
       charge: 0, charging: false, pch: 0, chompT: 0, chompCd: 0, lc: false, held: false, holding: false,
     };
   }
 
-  // env: { lv, rot, grav, flush, fence }   fence: bitmask of pigs with a fence up
+  // env: { lv, rot, grav, flush, fence, tm, tilt, mo }
+  //   fence: bitmask of pigs with a fence up; tm: team of each slot (or null);
+  //   tilt: [x, z] seesaw slope; mo: Big Mouth openness
   // Returns event bits: 1 jumped, 2 punched, 4 spat, 8 landed, 16 fell, 32 chomped, 64 let go of a chomp.
   function stepPlayer(p, inp, env) {
     // Being carried in someone's teeth: the host moves you. Nothing to simulate.
@@ -155,7 +172,9 @@ const Shared3 = (() => {
 
     // Level motion: the Lazy Susan carries you round; the Drain's flush drags you in.
     if (p.grounded || p.y <= 0.05) {
-      if (L.w) { rotate(p, L.w * DT); p.face += L.w * DT; }
+      if (L.w && !L.wander) { rotate(p, L.w * DT); p.face += L.w * DT; }
+      if (L.belts) for (const b of L.belts) if (p.z > b.z0 && p.z < b.z1) p.x += b.v * DT;
+      if (L.seesaw && env.tilt) { p.x += env.tilt[0] * 4.2 * DT; p.z += env.tilt[1] * 4.2 * DT; }
       if (L.flush && env.flush && !p.fell) {
         const d = Math.hypot(p.x, p.z) || 1, ux = p.x / d, uz = p.z / d;
         p.x += (-ux * 2.1 - uz * 3.2) * DT;
@@ -172,7 +191,7 @@ const Shared3 = (() => {
     for (let i = 0; i < 8; i++) {
       const b = bankPos(i, env.rot);
       const dx = p.x - b[0], dz = p.z - b[1], bd = Math.hypot(dx, dz);
-      const fenced = env.fence && (env.fence & (1 << i)) && i !== p.slot && p.y < 1.5;
+      const fenced = env.fence && (env.fence & (1 << i)) && i !== p.slot && !(env.tm && p.team >= 0 && env.tm[i] === p.team) && p.y < 1.5;
       const r = fenced ? BANK_ZONE + PR * 0.5 : BANK_OBS + PR;
       if (bd < r && bd > 0.0001) {
         const k = r / bd;
@@ -180,7 +199,7 @@ const Shared3 = (() => {
       }
     }
 
-    const gnd = groundAt(L, p.x, p.z);
+    const gnd = groundAt(L, p.x, p.z, env.mo);
     p.grounded = false;
     if (p.vy <= 0 && p.y <= gnd && prevY >= gnd - 0.35) { p.y = gnd; p.vy = 0; p.grounded = true; }
     if (!wasGrounded && p.grounded) ev |= 8;
@@ -197,7 +216,10 @@ const Shared3 = (() => {
     it.age += DT;
     if (it.rest) {
       it.restT += DT;
-      if (L.w) rotate(it, L.w * DT);
+      if (L.w && !L.wander) rotate(it, L.w * DT);
+      if (L.belts) for (const b of L.belts) if (it.z > b.z0 && it.z < b.z1) it.x += b.v * DT;
+      // Carried off the end of a belt, or the floor opened under it: it falls.
+      if (Math.hypot(it.x, it.z) > R - 0.3 || groundAt(L, it.x, it.z, env.mo) < -1) { it.rest = false; it.b = 4; it.vy = 0; }
       return;
     }
     const d = ITEM_DEF[it.t];
@@ -206,12 +228,12 @@ const Shared3 = (() => {
     const prevY = it.y;
     it.y += it.vy * DT;
     const r = Math.hypot(it.x, it.z);
-    if (r > R - 0.6) {
+    if (r > R - 0.6 && it.b !== 4) {
       const k = (R - 0.6) / r, nx = it.x / r, nz = it.z / r, out = it.vx * nx + it.vz * nz;
       it.x *= k; it.z *= k;
       if (out > 0) { it.vx -= 1.5 * out * nx; it.vz -= 1.5 * out * nz; }
     }
-    const gnd = groundAt(L, it.x, it.z);
+    const gnd = groundAt(L, it.x, it.z, env.mo);
     if (it.vy <= 0 && it.y <= gnd && prevY >= gnd - 0.6) {
       it.y = gnd; it.vx = 0; it.vz = 0; it.vy = 0; it.rest = true; it.restT = 0;
       if (it.b >= 2) it.b = 1;
@@ -237,7 +259,7 @@ const Shared3 = (() => {
 
   return {
     DT, R, WALL, PR, BANK_R, BANK_OBS, BANK_ZONE, CAP, LEFT, RIGHT, UP, DOWN, JUMP, PUNCH, SPIT, SUCK, CHOMP, CHARGE_TIME,
-    LEVELS, ITEM_DEF, T_ANVIL, T_BOX, T_JACK, bankMult, typeForValue, bankAngle, bankPos, spawnPos, groundAt, rotate,
+    LEVELS, ITEM_DEF, T_ANVIL, T_BOX, T_JACK, T_STAR, bankMult, setLevel, bankRadius, typeForValue, bankAngle, bankPos, spawnPos, groundAt, rotate,
     newPlayerState, stepPlayer, stepItem, canReach, atHome,
   };
 })();

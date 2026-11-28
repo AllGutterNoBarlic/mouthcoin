@@ -10,7 +10,11 @@ const Sim3 = (() => {
   const MAX_PLAYERS = 8, BOT_FILL = 4, RESERVE_TICKS = 60 * 30;
   const SLOT_ORDER = [4, 0, 2, 6, 3, 5, 1, 7];
   const BOT_NAMES = ['GARY', 'CHUNK', 'MR TEETH', 'BEEF', 'KEVIN', 'SLOP', 'MOIST', 'GRANDMA', 'BIG TONY', 'NUGGET', 'GUMS', 'DENTURE'];
-  const EV = { MONSOON: 1, MOON: 2, ANVIL: 4, FRENZY: 7, FLUSH: 8 };
+  const EV = { MONSOON: 1, MOON: 2, ANVIL: 4, FRENZY: 7, FLUSH: 8, MOUTH: 9 };
+  const ROUNDS = 3, MINIGAME = 13;
+  // Slot machine symbols: coin, pig, anvil, mouth, lemon
+  const REEL_W = [3, 2, 2, 2, 3];
+  let pendingTeams = false; // set by the menu before creating a room
   const ITEMS = { PENNY: 1, LOCK: 2, MAGNET: 3, TURBO: 4, MEGA: 5, GOLDEN: 6, AUDIT: 7, ROBIN: 8 };
   const BONUS = [['PUNCHIEST', 'hits'], ['BIGGEST VICTIM', 'lost'], ['MASTER THIEF', 'robbed'], ['GLUTTON', 'eaten'], ['SPITTER', 'spat']];
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -38,14 +42,17 @@ const Sim3 = (() => {
       this.out = { sp: [], rm: [], fx: [] };
       this.hostSlot = -1;
       this.results = null;
+      this.teams = !isPublic && (restore ? !!restore.teams : pendingTeams);
+      this.order = this.pickLevels();
       let round = 0;
-      if (restore && restore.round >= 0 && restore.round < 3) round = restore.round;
+      if (restore && restore.round >= 0 && restore.round < ROUNDS) round = restore.round;
+      if (restore && restore.lv >= 0 && restore.lv < S.LEVELS.length) this.order[round] = restore.lv;
       this.startRound(round, true);
       if (restore) {
         if (restore.phase === 0 && restore.timeLeft > 5) this.timeLeft = Math.min(ROUND_TIME, restore.timeLeft);
         for (const p of restore.players || []) {
           if (!(p.slot >= 0 && p.slot < MAX_PLAYERS)) continue;
-          const keep = { bank: restore.phase === 0 ? p.bank | 0 : 0, wins: p.wins | 0, stars: p.stars | 0, total: p.total | 0 };
+          const keep = { bank: restore.phase === 0 ? p.bank | 0 : 0, wins: p.wins | 0, stars: p.stars | 0, total: p.total | 0, team: p.team >= 0 ? p.team : -1 };
           if (p.bot) {
             const pl = this.addPlayer(p.name, null, p.slot);
             if (pl) Object.assign(pl, keep);
@@ -57,13 +64,31 @@ const Sim3 = (() => {
     get env() {
       let fence = 0;
       for (const pl of this.players.values()) if (pl.fenceT > 0) fence |= 1 << pl.slot;
-      return { lv: this.lv, rot: this.rot, grav: this.event && this.event.id === EV.MOON ? 0.45 : 1, flush: this.flushT > 0, fence };
+      let tm = null;
+      if (this.teams) { tm = [-1, -1, -1, -1, -1, -1, -1, -1]; for (const pl of this.players.values()) tm[pl.slot] = pl.team; }
+      return { lv: this.lv, rot: this.rot, grav: this.event && this.event.id === EV.MOON ? 0.45 : 1, flush: this.flushT > 0, fence, tm, tilt: this.tilt, mo: this.mouth.mo };
+    }
+
+    // Three different levels per match, in a random order.
+    pickLevels() {
+      const all = S.LEVELS.map((_, i) => i);
+      for (let i = all.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [all[i], all[j]] = [all[j], all[i]]; }
+      return all.slice(0, ROUNDS);
+    }
+    mate(a, b) { return this.teams && a !== b && a.team >= 0 && a.team === b.team; }
+    teamOf(slot) { const p = this.players.get(slot); return p ? p.team : -1;
     }
 
     // ------------------------------------------------------------ match flow
     startRound(round, quiet) {
       this.round = round;
-      this.lv = round % S.LEVELS.length;
+      if (round === 0 && !quiet) this.order = this.pickLevels();
+      this.lv = this.order[round];
+      S.setLevel(this.lv);
+      this.tilt = [0, 0];
+      this.mouth = { st: 0, t: 9 + Math.random() * 4, mo: 0 };
+      this.slots = { st: 0, t: 0, by: -1, reels: [4, 4, 4], cd: 0 };
+      this.mg = null;
       this.phase = 0;
       this.timeLeft = ROUND_TIME;
       this.intro = INTRO;
@@ -83,7 +108,7 @@ const Sim3 = (() => {
       this.out.rm.length = 0;
       for (const r of this.reserved.values()) r.bank = 0;
       for (const pl of this.players.values()) this.resetPlayer(pl);
-      if (!quiet) this.broadcast({ t: 'round', rd: round, lv: this.lv });
+      if (!quiet) this.broadcast({ t: 'round', rd: round, lv: this.lv, order: this.order });
     }
 
     resetPlayer(pl) {
@@ -98,7 +123,8 @@ const Sim3 = (() => {
       pl.punchHits = null;
       pl.hitBy = -1; pl.hitAt = -1e9; pl.depMult = 0; pl.depFrac = 0; pl.depLoad = 0;
       pl.upg = 0; pl.fenceT = 0; pl.cannonT = 2; pl.spikeT = 0; pl.holdT = 0; pl.heldBy = -1; pl.holdee = -1; pl.mash = 0; pl.prevBits = 0; pl.tauntT = 0; pl.punchPow = 0;
-      pl.depT = 0; pl.depAcc = 0; pl.dep = false; pl.suckT = 0; pl.sipAcc = 0; pl.sip = -1; pl.alarmT = 0;
+      pl.depT = 0; pl.depAcc = 0; pl.dep = false; pl.suckT = 0; pl.sipAcc = 0; pl.sip = -1; pl.alarmT = 0; pl.pulled = false;
+      pl.s.team = pl.team;
     }
 
     rankList() { return [...this.players.values()].sort((a, b) => b.bank - a.bank || a.slot - b.slot); }
@@ -115,8 +141,16 @@ const Sim3 = (() => {
       this.out.rm.length = 0;
       const list = this.rankList();
       for (const pl of list) { pl.s.carried = 0; pl.total += pl.bank; } // unbanked money is worthless
-      const win = list.length && list[0].bank > 0 ? list[0] : null;
-      if (win) win.stars++;
+      let win = null, totals = null, tw = -1;
+      if (this.teams) {
+        totals = [0, 0];
+        for (const p of list) if (p.team >= 0) totals[p.team] += p.bank;
+        tw = totals[0] > totals[1] ? 0 : totals[1] > totals[0] ? 1 : -1;
+        if (tw >= 0) for (const p of list) if (p.team === tw) p.stars++;
+      } else {
+        win = list.length && list[0].bank > 0 ? list[0] : null;
+        if (win) win.stars++;
+      }
       // The bonus star: a random category nobody knew was being judged.
       const cats = BONUS.filter((c) => list.some((p) => p.st[c[1]] > 0));
       let bonus = null;
@@ -130,7 +164,7 @@ const Sim3 = (() => {
       this.results = {
         t: 'rres', rd: this.round, lv: this.lv,
         rank: list.map((p) => [p.slot, p.name, p.bank, p.stars]),
-        win: win ? win.slot : -1, bonus,
+        win: win ? win.slot : -1, bonus, totals, tw, next: this.round + 1 < ROUNDS ? this.order[this.round + 1] : -1,
       };
       this.broadcast(this.results);
       this.sendRoster();
@@ -140,16 +174,66 @@ const Sim3 = (() => {
       this.phase = 2;
       this.timeLeft = MATCH_RESULTS;
       const list = [...this.players.values()].sort((a, b) => b.stars - a.stars || b.total - a.total || a.slot - b.slot);
-      const win = list.length && list[0].stars > 0 ? list[0] : null;
-      if (win) win.wins++;
-      this.results = { t: 'mres', rank: list.map((p) => [p.slot, p.name, p.stars, p.total]), win: win ? win.slot : -1 };
+      let win = null, tw = -1, tstars = null;
+      if (this.teams) {
+        tstars = [0, 0];
+        const tt = [0, 0];
+        for (const p of list) if (p.team >= 0) { tstars[p.team] += p.stars; tt[p.team] += p.total; }
+        tw = tstars[0] !== tstars[1] ? (tstars[0] > tstars[1] ? 0 : 1) : tt[0] !== tt[1] ? (tt[0] > tt[1] ? 0 : 1) : -1;
+        if (tw >= 0) for (const p of list) if (p.team === tw) p.wins++;
+      } else {
+        win = list.length && list[0].stars > 0 ? list[0] : null;
+        if (win) win.wins++;
+      }
+      this.results = { t: 'mres', rank: list.map((p) => [p.slot, p.name, p.stars, p.total, p.team]), win: win ? win.slot : -1, tw, tstars };
       this.broadcast(this.results);
       for (const p of this.players.values()) { p.stars = 0; p.total = 0; }
       for (const r of this.reserved.values()) { r.stars = 0; r.total = 0; }
       this.sendRoster();
     }
 
+    startMinigame() {
+      for (const pl of this.players.values()) this.releaseHolds(pl);
+      this.phase = 3;
+      this.timeLeft = MINIGAME;
+      this.intro = 2;
+      this.items.clear();
+      this.out.sp.length = 0; this.out.rm.length = 0;
+      for (const pl of this.players.values()) { const keep = pl.bank; this.resetPlayer(pl); pl.bank = keep; }
+      this.mg = { holder: -1, out: false };
+      this.broadcast({ t: 'mg' });
+    }
+
+    stepMinigame() {
+      if (this.intro > 0) { this.intro -= DT; return; }
+      if (!this.mg.out) { this.mg.out = true; this.addItem(S.T_STAR, 0, 14, 0, 0, 0, 0, 0, 0, 0); }
+      this.timeLeft -= DT;
+      this.stepItems();
+      if (this.timeLeft <= 0) {
+        const h = this.players.get(this.mg.holder);
+        if (h) h.stars++;
+        this.out.fx.push(['ms', h ? h.slot : -1]);
+        this.sendRoster();
+        this.startRound(this.round + 1);
+      }
+    }
+
+    // pl was hit while holding the star: it pops out.
+    loseStar(pl, kx, kz) {
+      if (!this.mg || this.mg.holder !== pl.slot) return;
+      this.mg.holder = -1;
+      const q = pl.s;
+      this.addItem(S.T_STAR, q.x, q.y + 1.5, q.z, (kx || 0) * 5 + (Math.random() - 0.5) * 4, 9, (kz || 0) * 5 + (Math.random() - 0.5) * 4, 0, 1, 0.6);
+      this.out.fx.push(['mx', pl.slot]);
+    }
+
     // ------------------------------------------------------------ players
+    nextTeam() {
+      if (!this.teams) return -1;
+      let a = 0, b = 0;
+      for (const p of this.players.values()) { if (p.team === 0) a++; else if (p.team === 1) b++; }
+      return a <= b ? 0 : 1;
+    }
     humans() { let n = 0; for (const p of this.players.values()) if (!p.bot) n++; return n; }
     freeSlot() { for (const s of SLOT_ORDER) if (!this.players.has(s) && !this.reserved.has(s)) return s; return -1; }
 
@@ -171,7 +255,7 @@ const Sim3 = (() => {
       if (slot < 0) return null;
       this.reserved.delete(slot);
       const pl = {
-        slot, name, conn, bot: !conn, wins: res ? res.wins : 0, stars: res ? res.stars : 0, total: res ? res.total : 0,
+        slot, name, conn, bot: !conn, wins: res ? res.wins : 0, stars: res ? res.stars : 0, total: res ? res.total : 0, team: res && res.team >= 0 ? res.team : this.nextTeam(),
         q: [], bits: 0, ack: 0, lastSeq: 0, tokens: 0, starve: 0, heard: this.tick,
         ai: { cd: 0, tx: 0, tz: 0, mode: 0, modeT: 0, charge: 0, vs: -1, greed: 40 + Math.random() * 90, aggro: 0.02 + Math.random() * 0.035, jcd: 0, stuck: 0, lx: 0, lz: 0 },
       };
@@ -203,7 +287,7 @@ const Sim3 = (() => {
       }
     }
 
-    roster() { return [...this.players.values()].map((p) => [p.slot, p.name, p.bot ? 1 : 0, p.wins, p.stars]); }
+    roster() { return [...this.players.values()].map((p) => [p.slot, p.name, p.bot ? 1 : 0, p.wins, p.stars, p.team]); }
     broadcast(obj) { for (const pl of this.players.values()) if (pl.conn) pl.conn.send(obj); }
     sendRoster() { this.broadcast({ t: 'roster', r: this.roster(), h: this.hostSlot }); }
 
@@ -231,7 +315,7 @@ const Sim3 = (() => {
       this.fillBots();
       conn.send({
         t: 'joined', code: this.code, slot: pl.slot, r: this.roster(), h: this.hostSlot,
-        ph: this.phase, tl: r2(this.timeLeft), rd: this.round, lv: this.lv, results: this.results, run: ROUND_TIME,
+        ph: this.phase, tl: r2(this.timeLeft), rd: this.round, lv: this.lv, order: this.order, teams: this.teams ? 1 : 0, results: this.results, run: ROUND_TIME,
         pub: this.public ? 1 : 0, bots: this.bots ? 1 : 0,
       });
       const all = this.fullItems();
@@ -245,7 +329,7 @@ const Sim3 = (() => {
       conn.pl = null;
       if (this.players.get(pl.slot) === pl) {
         this.removePlayer(pl.slot);
-        this.reserved.set(pl.slot, { name: pl.name, bank: pl.bank, wins: pl.wins, stars: pl.stars, total: pl.total, until: this.tick + RESERVE_TICKS });
+        this.reserved.set(pl.slot, { name: pl.name, bank: pl.bank, wins: pl.wins, stars: pl.stars, total: pl.total, team: pl.team, until: this.tick + RESERVE_TICKS });
       }
       this.fillBots();
       this.sendRoster();
@@ -327,14 +411,14 @@ const Sim3 = (() => {
           }
           continue;
         }
-        if (it.rest && it.restT > (it.t === S.T_JACK ? 15 : 10)) { this.killItem(it, -1); continue; }
-        if (it.b >= 2) { this.spitHit(it); if (!this.items.has(it.id)) continue; }
+        if (it.rest && it.t !== S.T_STAR && it.restT > (it.t === S.T_JACK ? 15 : 10)) { this.killItem(it, -1); continue; }
+        if (it.b === 2 || it.b === 3) { this.spitHit(it); if (!this.items.has(it.id)) continue; }
         if (it.arm > 0) continue;
         let best = null, bd = 1e9;
         for (const pl of this.players.values()) {
           const p = pl.s;
-          if (p.stun > 0 || p.fell) continue;
-          if (it.t !== S.T_BOX && pl.golden <= 0 && p.carried >= S.CAP) continue;
+          if (p.stun > 0 || p.fell || p.held) continue;
+          if (it.t !== S.T_BOX && it.t !== S.T_STAR && pl.golden <= 0 && p.carried >= S.CAP) continue;
           const reach = pl.magnet > 0 ? 3.6 : p.suck ? 3.0 : 1.15;
           if (!S.canReach(p, it, reach)) continue;
           const dd = Math.hypot(p.x - it.x, p.z - it.z);
@@ -342,7 +426,8 @@ const Sim3 = (() => {
         }
         if (!best) continue;
         this.killItem(it, best.slot);
-        if (it.t === S.T_BOX) this.openBox(best);
+        if (it.t === S.T_STAR) { if (this.mg) { this.mg.holder = best.slot; this.out.fx.push(['mg', best.slot]); } }
+        else if (it.t === S.T_BOX) this.openBox(best);
         else {
           const v = it.v * (best.golden > 0 ? 2 : 1);
           best.s.carried += v;
@@ -352,8 +437,9 @@ const Sim3 = (() => {
     }
 
     spitHit(it) {
+      const shooter = this.players.get(it.o);
       for (const pl of this.players.values()) {
-        if (pl.slot === it.o) continue;
+        if (pl.slot === it.o || (shooter && this.mate(shooter, pl))) continue;
         const p = pl.s;
         if (p.inv > 0 || p.fell) continue;
         const dx = p.x - it.x, dz = p.z - it.z, dy = p.y + 0.9 - it.y;
@@ -365,6 +451,7 @@ const Sim3 = (() => {
         p.carried -= drop;
         p.stun = cannon ? 0.6 : 0.3; p.inv = 0.5; p.vx = nx * (cannon ? 13 : 8); p.vz = nz * (cannon ? 13 : 8); p.vy = cannon ? 6 : 4; p.grounded = false;
         if (p.holding) this.releaseHolds(pl);
+        this.loseStar(pl, nx, nz);
         pl.suckT = 0; pl.st.lost += drop;
         if (pl.rage < 3 && ++pl.rage === 3) this.out.fx.push(['r', pl.slot]);
         const by = this.players.get(it.o);
@@ -420,8 +507,14 @@ const Sim3 = (() => {
       const gx = p.x + fx * (home ? 1.5 : 1.15), gz = p.z + fz * (home ? 1.5 : 1.15);
       const lags = pl.bot ? [0] : [0, 5, 10, 15, 20];
       const lead = this.leader();
+      // The slot machine: punch it to pull the lever.
+      const L = S.LEVELS[this.lv];
+      if (L.pillar && L.pillar.slots && !pl.punchHits.has('slot') && Math.hypot(gx, gz) < L.pillar.r + 1.4 && p.y < L.pillar.h) {
+        pl.punchHits.add('slot');
+        if (this.phase === 0 && this.slots.st === 0 && this.slots.cd <= 0) this.pullSlots(pl);
+      }
       for (const o of this.players.values()) {
-        if (o === pl || pl.punchHits.has(o.slot)) continue;
+        if (o === pl || pl.punchHits.has(o.slot) || this.mate(pl, o)) continue;
         const q = o.s;
         if (q.inv > 0 || q.fell || q.held) continue;
         let hit = false;
@@ -450,6 +543,7 @@ const Sim3 = (() => {
         q.vx = kx * k; q.vz = kz * k; q.vy = (mega ? 8 : 5.5) + 3 * pow; q.grounded = false;
         o.suckT = 0;
         if (q.holding) this.releaseHolds(o);
+        this.loseStar(o, kx, kz);
         o.hitBy = pl.slot; o.hitAt = this.tick;
         if (o.rage < 3 && ++o.rage === 3) this.out.fx.push(['r', o.slot]);
         if (mega) { if (revenge) pl.rage = 0; else pl.mega--; }
@@ -464,6 +558,7 @@ const Sim3 = (() => {
     // o bit pl's glove. pl is stunned with their glove in o's teeth, and o swallows a quarter of pl's mouth.
     parry(o, pl) {
       const p = pl.s, q = o.s;
+      this.loseStar(pl, 0, 0);
       const stolen = Math.min(Math.ceil(p.carried * 0.25), o.golden > 0 ? p.carried : Math.max(0, S.CAP - q.carried));
       p.carried -= stolen; q.carried += stolen; o.st.robbed += stolen;
       p.punchT = 0; p.stun = 1.1; p.inv = 0.4;
@@ -483,6 +578,7 @@ const Sim3 = (() => {
         if (o === pl) continue;
         const q = o.s;
         if (q.fell || q.held || q.holding || q.inv > 0 || q.punchT > 0 || Math.abs(q.y - p.y) > 1.4) continue;
+        if (this.mg && this.mg.holder === o.slot) continue; // you can't carry the star-holder off
         const d = Math.hypot(q.x - gx, q.z - gz);
         if (d < bd) { bd = d; best = o; }
       }
@@ -522,7 +618,7 @@ const Sim3 = (() => {
       if (!o || !o.s.held) return;
       const q = o.s, fx = Math.sin(p.face), fz = Math.cos(p.face);
       q.held = false; o.heldBy = -1;
-      const drop = this.phase === 0 ? Math.ceil(q.carried * 0.25) : 0;
+      const drop = this.phase === 0 && !this.mate(pl, o) ? Math.ceil(q.carried * 0.25) : 0;
       q.carried -= drop; o.st.lost += drop;
       q.vx = fx * 17 + p.vx * 0.5; q.vz = fz * 17 + p.vz * 0.5; q.vy = 7; q.stun = 0.8; q.inv = 0.6; q.grounded = false;
       o.hitBy = pl.slot; o.hitAt = this.tick;
@@ -558,6 +654,62 @@ const Sim3 = (() => {
       this.out.fx.push(['u', pl.slot, u]);
     }
 
+    pullSlots(pl) {
+      const sl = this.slots;
+      sl.st = 1; sl.t = 1.7; sl.by = pl.slot;
+      const pick = () => { let r = Math.random() * 12; for (let i = 0; i < 5; i++) { if ((r -= REEL_W[i]) < 0) return i; } return 4; };
+      const roll = Math.random();
+      if (roll < 0.2) { const a = pick(); sl.reels = [a, a, a]; }
+      else if (roll < 0.55) { const a = pick(); let b = pick(); if (b === a) b = (a + 1) % 5; sl.reels = [a, a, b]; sl.reels.sort(() => Math.random() - 0.5); }
+      else sl.reels = [pick(), pick(), pick()];
+      this.out.fx.push(['sl0', pl.slot]);
+    }
+
+    tickSlots() {
+      const sl = this.slots;
+      if (sl.cd > 0) sl.cd -= DT;
+      if (sl.st === 0 || (sl.t -= DT) > 0) return;
+      if (sl.st === 2) { sl.st = 0; sl.cd = 3; return; }
+      sl.st = 2; sl.t = 2.5;
+      const [a, b, c] = sl.reels, pl = this.players.get(sl.by);
+      let out = 'none';
+      if (a === b && b === c) {
+        out = ['coins', 'pigs', 'anvils', 'mouths', 'lemons'][a];
+        if (a === 0) this.rainBack(240);
+        else if (a === 1 && pl) pl.bank += 120;
+        else if (a === 2) { for (const o of this.players.values()) if (o !== pl && !this.mate(pl || {}, o)) this.addItem(S.T_ANVIL, o.s.x, 24, o.s.z, 0, 0, 0, 0, 0, 0); }
+        else if (a === 3 && pl) { pl.golden = 10; pl.s.carried = Math.max(pl.s.carried, S.CAP); }
+        else if (a === 4 && pl) this.addItem(S.T_ANVIL, pl.s.x, 24, pl.s.z, 0, 0, 0, 0, 0, 0);
+      } else if (a === b || b === c || a === c) { out = 'pair'; this.rainBack(50); }
+      this.out.fx.push(['sl', sl.by, a, b, c, out]);
+    }
+
+    // The Big Mouth: closed, then it trembles, then it opens wide for a few seconds.
+    tickMouth() {
+      const m = this.mouth;
+      m.t -= DT;
+      if (m.st === 0 && m.t <= 0) { m.st = 1; m.t = 1.1; this.out.fx.push(['e', EV.MOUTH]); }
+      else if (m.st === 1 && m.t <= 0) { m.st = 2; m.t = 0.35; }
+      else if (m.st === 2) { m.mo = Math.min(1, 1 - m.t / 0.35); if (m.t <= 0) { m.st = 3; m.t = 2.6; m.mo = 1; } }
+      else if (m.st === 3 && m.t <= 0) { m.st = 4; m.t = 0.45; }
+      else if (m.st === 4) { m.mo = Math.max(0, m.t / 0.45); if (m.t <= 0) { m.st = 0; m.mo = 0; m.t = 9 + Math.random() * 5; } }
+    }
+
+    // The Seesaw tips toward wherever the weight is (money in your mouth counts).
+    tickTilt() {
+      let wx = 0, wz = 0, W = 1.6;
+      for (const pl of this.players.values()) {
+        if (pl.s.fell) continue;
+        const w = 1 + pl.s.carried / 80;
+        wx += pl.s.x * w; wz += pl.s.z * w; W += w;
+      }
+      let tx = wx / W / S.R * 1.7, tz = wz / W / S.R * 1.7;
+      const tl = Math.hypot(tx, tz);
+      if (tl > 0.8) { tx *= 0.8 / tl; tz *= 0.8 / tl; }
+      this.tilt[0] += (tx - this.tilt[0]) * DT * 1.3;
+      this.tilt[1] += (tz - this.tilt[1]) * DT * 1.3;
+    }
+
     taunt(pl) {
       if (pl.tauntT > this.tick) return;
       pl.tauntT = this.tick + 70;
@@ -581,7 +733,7 @@ const Sim3 = (() => {
         const b = S.bankPos(pl.slot, this.rot);
         let tgt = null, bd = 8.5;
         for (const o of this.players.values()) {
-          if (o === pl || o.s.fell || o.s.inv > 0 || o.s.held) continue;
+          if (o === pl || o.s.fell || o.s.inv > 0 || o.s.held || this.mate(pl, o)) continue;
           const d = Math.hypot(o.s.x - b[0], o.s.z - b[1]);
           if (d < bd) { bd = d; tgt = o; }
         }
@@ -605,17 +757,19 @@ const Sim3 = (() => {
       this.releaseHolds(pl);
       const p = pl.s, lost = p.carried;
       const L = S.LEVELS[this.lv];
-      const drain = !!L.hole && Math.hypot(p.x, p.z) < L.hole + 1;
+      const dc = Math.hypot(p.x, p.z);
+      const drain = !!L.hole && dc < L.hole + 1, gulp = !!L.mouth && dc < L.mouth + 1;
+      if (this.mg && this.mg.holder === pl.slot) { this.mg.holder = -1; this.addItem(S.T_STAR, 0, 14, 0, 0, 0, 0, 0, 0, 0); this.out.fx.push(['mx', pl.slot]); }
       const by = this.tick - pl.hitAt < 300 ? this.players.get(pl.hitBy) : null;
       let stolen = 0;
-      if (by && by !== pl && lost > 0) {
+      if (by && by !== pl && lost > 0 && !this.mate(by, pl)) {
         stolen = Math.min(Math.ceil(lost * 0.25), by.golden > 0 ? lost : Math.max(0, S.CAP - by.s.carried));
         by.s.carried += stolen; by.st.robbed += stolen;
       }
       p.carried = 0;
       pl.st.lost += lost;
       this.rainBack(lost - stolen);
-      this.out.fx.push(['d', pl.slot, lost, by ? by.slot : -1, drain ? 0 : 1, stolen, wasWanted ? 1 : 0]);
+      this.out.fx.push(['d', pl.slot, lost, by ? by.slot : -1, drain ? 0 : gulp ? 2 : 1, stolen, wasWanted ? 1 : 0]);
       if (wasWanted && by && by !== pl && this.phase === 0) {
         const bounty = Math.ceil(pl.bank * 0.15);
         pl.bank -= bounty; by.bank += bounty;
@@ -652,7 +806,8 @@ const Sim3 = (() => {
           const b = S.bankPos(i, this.rot), d = Math.hypot(p.x - b[0], p.z - b[1]);
           if (d < S.BANK_ZONE && d < bd) { bd = d; at = i; }
         }
-        if (at === pl.slot && p.carried > 0) {
+        const mine = at === pl.slot || (at >= 0 && this.players.has(at) && this.mate(pl, this.players.get(at)));
+        if (mine && p.carried > 0) {
           if (!pl.depMult) { pl.depMult = S.bankMult(p.carried); pl.depLoad = 0; pl.depFrac = 0; } // locked in when you arrive
           pl.depT += DT;
           pl.depAcc += (70 + Math.min(1, pl.depT / 1.2) * 280) * DT;
@@ -661,12 +816,12 @@ const Sim3 = (() => {
             pl.depAcc -= n; p.carried -= n;
             pl.depFrac += n * pl.depMult;
             const add = Math.floor(pl.depFrac);
-            pl.depFrac -= add; pl.bank += add; pl.depLoad += n;
+            pl.depFrac -= add; (this.players.get(at) || pl).bank += add; pl.depLoad += n;
           }
           pl.dep = true;
           if (p.carried === 0) this.endDeposit(pl);
         } else { this.endDeposit(pl); pl.depT = 0; pl.depAcc = 0; }
-        const owner = at >= 0 && at !== pl.slot ? this.players.get(at) : null;
+        const owner = at >= 0 && !mine ? this.players.get(at) : null;
         if (p.suck && owner && owner.bank > 0 && owner.lock <= 0 && (pl.golden > 0 || p.carried < S.CAP)) {
           pl.suckT += DT;
           pl.sip = at;
@@ -744,6 +899,7 @@ const Sim3 = (() => {
     // ------------------------------------------------------------ bots
     botThink(pl) {
       const p = pl.s, ai = pl.ai, L = S.LEVELS[this.lv];
+      if (this.phase === 3) return this.botStar(pl);
       if (p.held) return (this.tick % 9 === 0) ? S.JUMP : 0; // wriggle
       let bits = 0;
       // Carrying someone: walk them to the nearest edge and spit them off.
@@ -768,7 +924,7 @@ const Sim3 = (() => {
         if (ai.mode === 0 && this.phase === 0 && Math.random() < 0.04) {
           let rich = null;
           for (const o of this.players.values()) if (o !== pl && o.bank > 120 && o.lock <= 0 && o.fenceT <= 0 && (!rich || o.bank > rich.bank)) rich = o;
-          if (rich) { ai.mode = 2; ai.modeT = 4 + Math.random() * 4; ai.sip = rich.slot; }
+          if (rich && !this.mate(pl, rich)) { ai.mode = 2; ai.modeT = 4 + Math.random() * 4; ai.sip = rich.slot; }
         }
         if (ai.mode === 1 || ai.mode === 2) {
           const sl = ai.mode === 1 ? pl.slot : ai.sip, b = S.bankPos(sl, this.rot), d = Math.hypot(b[0], b[1]);
@@ -789,10 +945,16 @@ const Sim3 = (() => {
       }
       let dx = ai.tx - p.x, dz = ai.tz - p.z;
       { const d = Math.hypot(p.x, p.z) || 1; if (d > S.R - 2.4) { dx -= p.x / d * 10; dz -= p.z / d * 10; } }
-      if (L.hole) {
-        const d = Math.hypot(p.x, p.z);
-        if (d < L.hole + 1.6) { dx += p.x / d * 6; dz += p.z / d * 6; }
-        else if (d < L.hole + 3 && (p.x * dx + p.z * dz) < 0) { dx += -p.z; dz += p.x; }
+      const hole = L.hole || (L.mouth && this.mouth.st >= 1 ? L.mouth : 0);
+      // Go punch the slot machine now and then
+      if (L.pillar && L.pillar.slots && this.slots.st === 0 && this.slots.cd <= 0 && Math.hypot(p.x, p.z) < 4.2 && p.punchCd <= 0 && Math.random() < 0.05) {
+        const fx0 = -p.x, fz0 = -p.z;
+        return (fx0 > 0.4 ? S.RIGHT : fx0 < -0.4 ? S.LEFT : 0) | (fz0 > 0.4 ? S.DOWN : fz0 < -0.4 ? S.UP : 0) | S.PUNCH;
+      }
+      if (hole) {
+        const d = Math.hypot(p.x, p.z) || 1;
+        if (d < hole + 1.6) { dx += p.x / d * 6; dz += p.z / d * 6; }
+        else if (d < hole + 3 && (p.x * dx + p.z * dz) < 0) { dx += -p.z; dz += p.x; }
       }
       const ad = Math.hypot(dx, dz);
       if (ad > 0.5) {
@@ -808,7 +970,7 @@ const Sim3 = (() => {
       if (p.stun <= 0 && this.phase === 0) {
         const fx = Math.sin(p.face), fz = Math.cos(p.face);
         for (const o of this.players.values()) {
-          if (o === pl || o.s.held) continue;
+          if (o === pl || o.s.held || this.mate(pl, o)) continue;
           const ox = o.s.x - p.x, oz = o.s.z - p.z, od = Math.hypot(ox, oz) || 1;
           const toward = (ox > 0.4 ? S.RIGHT : ox < -0.4 ? S.LEFT : 0) | (oz > 0.4 ? S.DOWN : oz < -0.4 ? S.UP : 0);
           // Parry: someone is lunging (or about to) at us
@@ -826,6 +988,22 @@ const Sim3 = (() => {
           if (p.spitCd <= 0 && p.carried > 8 && o.s.carried >= 25 && od < 9 && od > 3 && (ox * fx + oz * fz) / od > 0.95 && Math.random() < 0.006) { bits |= S.SPIT; break; }
         }
       }
+      return bits;
+    }
+
+    // Star Scramble: go for the star, or punch whoever has it.
+    botStar(pl) {
+      const p = pl.s;
+      if (p.held) return this.tick % 9 === 0 ? S.JUMP : 0;
+      let tx = 0, tz = 0;
+      const h = this.mg && this.players.get(this.mg.holder);
+      if (h === pl) { tx = -p.z * 0.6; tz = p.x * 0.6; const d = Math.hypot(p.x, p.z) || 1; if (d > 7) { tx -= p.x / d * 4; tz -= p.z / d * 4; } else if (d < 3) { tx += p.x / d * 3; tz += p.z / d * 3; } }
+      else if (h) { tx = h.s.x - p.x; tz = h.s.z - p.z; }
+      else { for (const it of this.items.values()) if (it.t === S.T_STAR) { tx = it.x - p.x; tz = it.z - p.z; } }
+      let bits = 0;
+      const d = Math.hypot(tx, tz);
+      if (d > 0.4) { if (tx > d * 0.38) bits |= S.RIGHT; else if (tx < -d * 0.38) bits |= S.LEFT; if (tz > d * 0.38) bits |= S.DOWN; else if (tz < -d * 0.38) bits |= S.UP; }
+      if (h && h !== pl && d < 3 && p.punchCd <= 0 && Math.random() < 0.08) bits |= S.PUNCH;
       return bits;
     }
 
@@ -882,11 +1060,15 @@ const Sim3 = (() => {
           if (this.event && this.event.id === EV.MONSOON) mult *= 3;
           this.spawnRain(mult);
           this.tickEvents();
+          if (L.seesaw) this.tickTilt();
+          if (L.mouth) this.tickMouth();
+          if (L.pillar && L.pillar.slots) this.tickSlots();
           this.stepItems();
           if (this.timeLeft <= 0) this.endRound();
         }
-      } else if ((this.timeLeft -= DT) <= 0) {
-        if (this.phase === 1 && this.round < S.LEVELS.length - 1) this.startRound(this.round + 1);
+      } else if (this.phase === 3) this.stepMinigame();
+      else if ((this.timeLeft -= DT) <= 0) {
+        if (this.phase === 1 && this.round < ROUNDS - 1) this.startMinigame();
         else if (this.phase === 1) this.endMatch();
         else this.startRound(0);
       }
@@ -901,7 +1083,7 @@ const Sim3 = (() => {
         const fl = (p.grounded ? 1 : 0) | (p.stun > 0 ? 2 : 0) | (p.punchT > 0 ? 4 : 0) | (p.inv > 0 ? 8 : 0) | (pl.dep ? 16 : 0) |
           (p.suck ? 32 : 0) | (pl.sip >= 0 ? 64 : 0) | (pl.lock > 0 ? 128 : 0) | (pl.magnet > 0 ? 256 : 0) | (pl.golden > 0 ? 512 : 0) |
           (pl.mega > 0 ? 1024 : 0) | (p.turbo > 0 ? 2048 : 0) | (pl.rage >= 3 ? 4096 : 0) | (S.atHome(p, pl.slot, this.rot) ? 8192 : 0) |
-          (p.charging ? 16384 : 0) | (p.chompT > 0 ? 32768 : 0) | (p.held ? 65536 : 0) | (p.holding ? 131072 : 0) | (want === pl ? 262144 : 0);
+          (p.charging ? 16384 : 0) | (p.chompT > 0 ? 32768 : 0) | (p.held ? 65536 : 0) | (p.holding ? 131072 : 0) | (want === pl ? 262144 : 0) | (this.mg && this.mg.holder === pl.slot ? 524288 : 0);
         const upg = pl.upg | (pl.fenceT > 0 ? 2 : 0);
         ps.push([pl.slot, r2(p.x), r2(p.y), r2(p.z), r2(p.face), fl, p.carried, pl.bank, pl.stars, pl.rage, r2(p.charge), upg, pl.fenceT > 0 ? r2(pl.fenceT) : 0]);
       }
@@ -909,8 +1091,10 @@ const Sim3 = (() => {
       this.out = { sp: [], rm: [], fx: [] };
       const base = {
         t: 's', k: this.tick, ph: this.phase, tl: r2(this.timeLeft), rd: this.round, lv: this.lv, rot: Math.round(this.rot * 10000) / 10000,
-        it: this.phase === 0 && this.intro > 0 ? r2(this.intro) : 0,
         ev: this.event ? [this.event.id, r2(this.event.t)] : 0, fz: this.frenzy ? 1 : 0, fl: this.flushT > 0 ? 1 : 0,
+        tt: [r2(this.tilt[0]), r2(this.tilt[1])], mo: r2(this.mouth.mo), mw: this.mouth.st === 1 ? 1 : 0,
+        sm: [this.slots.st, this.slots.reels[0], this.slots.reels[1], this.slots.reels[2], this.slots.by],
+        it: (this.phase === 0 || this.phase === 3) && this.intro > 0 ? r2(this.intro) : 0,
         p: ps, sp: out.sp, rm: out.rm, fx: out.fx,
       };
       for (const pl of this.players.values()) {
@@ -932,5 +1116,5 @@ const Sim3 = (() => {
     }
   }
 
-  return { Room, ROUND_TIME, EV, ITEMS, UPG };
+  return { Room, ROUND_TIME, EV, ITEMS, UPG, ROUNDS, setTeams: (on) => { pendingTeams = !!on; } };
 })();

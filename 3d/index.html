@@ -150,7 +150,8 @@
     <input id="code" type="text" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false">
     <button id="btnJoin" class="pink">JOIN ROOM</button>
   </div>
-  <label class="ol"><input id="bots" type="checkbox" checked> FILL MY ROOM WITH BOTS</label>
+  <div class="row"><label class="ol"><input id="bots" type="checkbox" checked> FILL MY ROOM WITH BOTS</label>
+  <label class="ol"><input id="teams" type="checkbox"> 2V2 TEAMS (CREATE ROOM)</label></div>
   <div id="status" class="ol"></div>
   <div class="help ol">
     <b>WASD</b> MOVE &nbsp; <b>SPACE</b> JUMP &nbsp; <b>J / CLICK</b> PUNCH (HOLD TO CHARGE) &nbsp; <b>K</b> CHOMP: BLOCK A PUNCH OR GRAB &amp; THROW<br>
@@ -158,7 +159,7 @@
     EAT FALLING MONEY. BANK IT AT <b>YOUR PIG</b>: BIGGER LOADS BANK AT <b>x1.5, x2, x2.5</b>.<br>
     NO WALLS: <b>PUNCH PEOPLE OFF THE EDGE</b> TO GRAB A QUARTER OF THEIR MOUTH. THE FULLER THEY ARE, THE FURTHER THEY FLY.<br>
     INSIDE <b>YOUR PIG'S CIRCLE</b> YOUR FIST IS HUGE. GET HIT 3 TIMES AND YOUR <b>REVENGE GLOVE</b> TAKES EVERYTHING.<br>
-    3 LEVELS, 2 MINUTES EACH. RICHEST PIG GETS A STAR. MOST STARS WINS.
+    3 RANDOM LEVELS OUT OF 8, 2 MINUTES EACH, WITH A STAR SCRAMBLE IN BETWEEN. MOST STARS WINS.
   </div>
   <a id="twod" class="ol" href="../">&larr; PLAY THE 2D ONE</a>
   <div id="build" class="ol"></div>
@@ -195,7 +196,7 @@
   import * as THREE from 'three';
   window.THREE = THREE;
   // Bump BUILD on every release: it busts the browser cache for the scripts below.
-  const BUILD = 5;
+  const BUILD = 6;
   document.getElementById('build').textContent = 'BUILD ' + BUILD;
   for (const f of ['../js/peerjs.min.js', '../js/net.js', '../js/audio.js', 'js/shared3.js', 'js/sim3.js', 'js/view3.js', 'js/game3.js']) {
     const el = document.createElement('script');

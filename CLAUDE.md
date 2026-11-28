@@ -57,3 +57,10 @@ Live at https://allgutternobarlic.github.io/mouthcoin/3d/ . Same no-server desig
 | `3d/js/three.*.js` | Three.js r187 (MIT), vendored. Don't edit |
 
 Bump `BUILD` in `3d/index.html` on every 3D release; bump `proto` in the `Net.setup` call in `game3.js` when 3D messages change. `?run=40` shortens levels; `View3.debugCam([x,y,z,lx,ly,lz])` gives a close-up camera; `Net.room()` returns the hosted room.
+
+### 3D gameplay reference (build 6)
+
+- Controls: WASD move, Space jump, J punch (hold to charge), K chomp (parry / grab, hold to carry, release to throw), I spit, L/Shift suck, 1-3 pig upgrades at your pig, T taunt, Esc menu.
+- Match: 3 random levels out of 8 (`LEVELS` in `shared3.js`, arena builders in `view3.js` `level()`), 2 minutes each, Star Scramble minigame between levels (`startMinigame` in `sim3.js`). Optional 2v2 teams (`Sim3.setTeams`, `Room.mate`).
+- Pig Stampede's roaming pigs read the current level from `Shared3.setLevel(lv)`, which host and guests call at the start of every level.
+- Headless tests used during development drove `Sim3.Room` directly in Node (vm context with `shared3.js` + `sim3.js`); `Net.room()` in the browser console gives the hosted room for poking at state.
