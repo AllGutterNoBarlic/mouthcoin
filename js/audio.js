@@ -116,6 +116,7 @@ const Sfx = (() => {
     flush() { noise(1.2, 0.18, 400); noise(0.9, 0.12, 900, 0.2); tone(120, 1, 'sine', 0.15, 60); },
     box() { [523, 784, 1047, 1568].forEach((f, i) => tone(f, 0.1, 'triangle', 0.1, null, i * 0.05)); },
     count(go) { tone(go ? 1047 : 523, go ? 0.4 : 0.16, 'square', 0.1); if (go) tone(1568, 0.4, 'triangle', 0.08, null, 0.05); },
+    fall() { tone(1500, 1.1, 'sine', 0.12, 120); tone(1520, 1.1, 'triangle', 0.05, 125); },
     star() { [784, 988, 1175, 1568, 1976].forEach((f, i) => tone(f, 0.18, 'square', 0.07, null, i * 0.08)); },
   };
 })();

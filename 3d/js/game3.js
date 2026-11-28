@@ -5,7 +5,7 @@
   const EV = Sim3.EV, IT = Sim3.ITEMS;
   const $ = (id) => document.getElementById(id);
   const CSS = V.CSS;
-  Net.setup({ id: 'mouthcoin3d', proto: 2, Room: Sim3.Room });
+  Net.setup({ id: 'mouthcoin3d', proto: 3, Room: Sim3.Room });
 
   const WORDS = ['POW!', 'BONK!', 'OOF!', 'YOINK!', 'SLAP!', 'WHAM!', 'RUDE!', 'THWACK!', 'BOING!', 'EAT IT!', 'SPLAT!', 'BAM!'];
   const EVN = {
@@ -244,6 +244,7 @@
         if (bully) floatText('BULLY BLOCK: $0', x, y + 0.6, z, '#c9c3d6', 20, 1.1);
         if (revenge) { floatText('REVENGE!', x, y + 3.2, z, '#ff2a3a', 40, 1.2); pushFeed(nm(by) + ' GOT REVENGE ON ' + nm(to) + (drop ? ' (+$' + drop + ')' : ''), CSS[by]); }
         if (isMe(to)) { flash(); gain = 0; combo = 0; }
+        if (mine) freezeUntil = now + (mega ? 130 : 75);
         if (drop >= 15) pushFeed(nm(by) + ' PUNCHED $' + drop + ' OUT OF ' + nm(to), CSS[by]);
         break;
       }
@@ -268,12 +269,22 @@
         break;
       }
       case 'd': {
-        const [, slot, lost] = a;
-        Sfx.flush();
-        V.burst(0, -1, 0, 20, 0x6fd3ff, 6, 6, 0.6, 15);
-        floatText('FLUSHED!', 0, 1.5, 0, '#6fd3ff', 36, 1.2);
-        if (isMe(slot)) banner('FLUSHED!', lost > 0 ? '$' + lost + ' WENT DOWN THE DRAIN' : 'GROSS', '#6fd3ff', 2.5);
-        pushFeed(nm(slot) + ' GOT FLUSHED' + (lost > 0 ? ' WITH $' + lost : ''), '#6fd3ff');
+        const [, slot, lost, by, ring, stolen] = a;
+        if (!ring) {
+          Sfx.flush();
+          V.burst(0, -1, 0, 20, 0x6fd3ff, 6, 6, 0.6, 15);
+          floatText('FLUSHED!', 0, 1.5, 0, '#6fd3ff', 36, 1.2);
+        } else {
+          Sfx.fall();
+          const p = by >= 0 ? pos3(by) : [0, 0, 0];
+          floatText('RING OUT!', p[0], p[1] + 3.4, p[2], '#ffd23f', 44, 1.6);
+          if (stolen > 0) floatText('+$' + stolen, p[0], p[1] + 2.4, p[2], '#8dff7a', 28, 1.6);
+          V.addShake(isMe(by) || isMe(slot) ? 0.8 : 0.3);
+        }
+        const what = ring ? 'KNOCKED OFF' : 'FLUSHED';
+        if (isMe(slot)) banner(ring ? 'YOU FELL OFF!' : 'FLUSHED!', lost > 0 ? (stolen ? nm(by) + ' GRABBED $' + stolen + '. THE REST RAINS BACK.' : '$' + lost + ' RAINS BACK DOWN. GO GET IT.') : 'AT LEAST YOUR MOUTH WAS EMPTY', '#6fd3ff', 2.8);
+        else if (isMe(by)) { banner('RING OUT!', stolen ? 'YOU GRABBED $' + stolen : 'SEE YA', '#ffd23f', 2.2); Sfx.star(); }
+        pushFeed((by >= 0 && ring ? nm(by) + ' KNOCKED ' + nm(slot) + ' OFF' : nm(slot) + ' GOT ' + what) + (lost > 0 ? ' ($' + lost + ')' : ''), by >= 0 ? CSS[by] : '#6fd3ff');
         break;
       }
       case 's': {
@@ -593,7 +604,7 @@
     return best;
   }
 
-  let lastFrame = 0;
+  let lastFrame = 0, freezeUntil = 0;
   function render(alpha, dt) {
     const owners = new Map();
     for (const [slot] of roster) { const p = latest.get(slot); owners.set(slot, { bank: p ? p.bank : 0, lock: p ? !!(p.fl & 128) : false }); }
@@ -653,7 +664,7 @@
       f.el.style.left = pt.x + 'px'; f.el.style.top = pt.y + 'px';
       f.el.style.opacity = Math.min(1, f.life / f.max * 3);
     }
-    V.render(now, dt, flush && inGame, focus);
+    if (now >= freezeUntil) V.render(now, dt, flush && inGame, focus);
     if (inGame) hud(dt);
   }
 
@@ -725,7 +736,7 @@
       else if (fl & 4096) hint = '<b>REVENGE GLOVE</b>: PUNCH SOMEONE FAT FOR EVERYTHING THEY CARRY';
       else if (carried > 0 && !atOwn && carried < S.CAP) { const nx = carried >= 100 ? [150, 2.5] : carried >= 50 ? [100, 2] : [50, 1.5]; hint = (bm > 1 ? 'BANK NOW FOR <b>x' + bm + '</b>, OR ' : '') + 'GET TO $' + nx[0] + ' FOR <b>x' + nx[1] + '</b>'; }
       else if (carried >= S.CAP && !atOwn) hint = 'FULL MOUTH = <b>x2.5</b>. GET HOME ALIVE.';
-      else if (hintT > 0) hint = '<b>WASD</b> MOVE &nbsp; <b>SPACE</b> JUMP &nbsp; <b>J</b> PUNCH &nbsp; <b>K</b> SPIT &nbsp; <b>HOLD L</b> SUCK';
+      else if (hintT > 0) hint = '<b>J</b> LUNGE-PUNCH: KNOCK PEOPLE <b>OFF THE EDGE</b> &nbsp; <b>K</b> SPIT &nbsp; <b>HOLD L</b> SUCK &nbsp; <b>SPACE</b> JUMP';
     }
     if ($('hint').innerHTML !== hint) $('hint').innerHTML = hint;
     if (phase !== 0 && results) { const rc = $('rescount'); if (rc) rc.textContent = Math.max(0, Math.ceil(timeLeft)); }

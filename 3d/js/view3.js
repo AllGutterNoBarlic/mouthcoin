@@ -15,7 +15,7 @@ const View3 = (() => {
   const pigs = [], mouths = new Map();
   let inst = {}, shadows, warn;
   let parts, partPos, partCol, partVel = [], partLife = [];
-  const camBase = new T.Vector3(0, 36.5, 27), camLook = new T.Vector3(0, -1.5, -0.4);
+  const camBase = new T.Vector3(0, 29.5, 21.8), camLook = new T.Vector3(0, -1.3, -0.3);
   let debugCam = null; // [x, y, z, lookX, lookY, lookZ] for close-up inspection
   const v3 = new T.Vector3(), dummy = new T.Object3D(), tmpColor = new T.Color();
   let clouds = [], skyMesh;
@@ -176,7 +176,7 @@ const View3 = (() => {
       c.fillText('IN MOUTH WE TRUST', 0, r * 0.47);
     });
     a.fixed.add(topDisc(tex));
-    const rim = mesh(new T.TorusGeometry(S.R, 0.4, 10, 96), toon(gold), 0, 0.05, 0, a.fixed);
+    const rim = mesh(new T.TorusGeometry(S.R, 0.2, 8, 96), toon(gold), 0, 0.0, 0, a.fixed);
     rim.rotation.x = Math.PI / 2;
     // Fountain: a stone basin with a golden mouth spitting water.
     const P = L.pillar;
@@ -272,7 +272,7 @@ const View3 = (() => {
     mesh(new T.SphereGeometry(0.75, 12, 8), toon(0xff8a1d), 3.6, 2.1, 0, duck).scale.set(1.3, 0.45, 0.9);
     mesh(new T.SphereGeometry(0.22, 8, 6), toon(0x111111), 2.9, 2.8, 0.95, duck);
     mesh(new T.SphereGeometry(0.22, 8, 6), toon(0x111111), 2.9, 2.8, -0.95, duck);
-    duck.position.set(-21, -2.5, -8);
+    duck.position.set(-18, -2.5, -7);
     duck.rotation.y = -0.6;
     a.fixed.add(duck);
     a.duck = duck;

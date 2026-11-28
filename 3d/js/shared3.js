@@ -4,12 +4,12 @@
 const Shared3 = (() => {
   'use strict';
   const DT = 1 / 60;
-  const R = 15;              // arena radius
-  const WALL = R - 0.75;     // furthest a player's centre can go
+  const R = 12;              // arena radius. There is no wall: walk off and you fall.
+  const WALL = R - 0.75;
   const PR = 0.65;           // player radius
-  const BANK_R = 12.4;       // distance of each pig from the centre
+  const BANK_R = 10.3;       // distance of each pig from the centre
   const BANK_OBS = 1.45;     // pig body radius (solid)
-  const BANK_ZONE = 3.1;     // stand this close to a pig to bank / siphon
+  const BANK_ZONE = 2.8;     // stand this close to a pig to bank / siphon
   const CAP = 150;           // mouth capacity in dollars
   const G = 30, RUN = 8.2, JUMP_V = 10.5;
 
@@ -18,9 +18,9 @@ const Shared3 = (() => {
 
   // Levels. pillar: solid you can jump onto. hole: a drain you fall into. w: spin speed (rad/s).
   const LEVELS = [
-    { name: 'THE GIANT COIN', sub: 'A FOUNTAIN. HOW CLASSY.', pillar: { r: 2.3, h: 1.1 }, hole: 0, w: 0 },
-    { name: 'THE LAZY SUSAN', sub: 'THE WHOLE TABLE SPINS', pillar: { r: 1.9, h: 1.5 }, hole: 0, w: 0.2 },
-    { name: 'THE DRAIN', sub: "DON'T GET FLUSHED", pillar: null, hole: 3.1, w: 0, flush: true },
+    { name: 'THE GIANT COIN', sub: 'A FOUNTAIN. HOW CLASSY.', pillar: { r: 1.9, h: 1.1 }, hole: 0, w: 0 },
+    { name: 'THE LAZY SUSAN', sub: 'THE WHOLE TABLE SPINS', pillar: { r: 1.6, h: 1.5 }, hole: 0, w: 0.2 },
+    { name: 'THE DRAIN', sub: "DON'T GET FLUSHED", pillar: null, hole: 2.6, w: 0, flush: true },
   ];
 
   // Items: coin, cash stack, gold bar, gem, anvil, mystery box
@@ -48,12 +48,13 @@ const Shared3 = (() => {
   }
   function spawnPos(slot, rot) {
     const a = bankAngle(slot, rot);
-    return [Math.cos(a) * (BANK_R - 3.4), Math.sin(a) * (BANK_R - 3.4)];
+    return [Math.cos(a) * (BANK_R - 3.1), Math.sin(a) * (BANK_R - 3.1)];
   }
 
   // Height of the floor under (x, z). -Infinity means there is no floor (the drain).
   function groundAt(L, x, z) {
     const d = Math.hypot(x, z);
+    if (d > R + 0.15) return -Infinity; // off the edge
     if (L.hole && d < L.hole) return -Infinity;
     if (L.pillar && d < L.pillar.r) return L.pillar.h;
     return 0;
@@ -96,12 +97,16 @@ const Shared3 = (() => {
     }
     // SUCK plants your feet and opens your mouth wide.
     p.suck = !stunned && !p.fell && (inp & SUCK) !== 0 && p.grounded;
-    if (mx || mz) p.face = Math.atan2(mx, mz);
+    if ((mx || mz) && p.punchT <= 0) p.face = Math.atan2(mx, mz);
     if (p.suck) { mx = 0; mz = 0; }
     const fat = Math.min(1, p.carried / CAP);
     const sp = p.turbo > 0 ? RUN * 1.55 : RUN * (1 - 0.42 * fat);
     if (stunned) {
       const f = (p.grounded ? 16 : 3) * DT;
+      p.vx = approach(p.vx, 0, f); p.vz = approach(p.vz, 0, f);
+    } else if (p.punchT > 0) {
+      // Mid-lunge: you're committed. Glide with a little drag, no steering.
+      const f = 20 * DT;
       p.vx = approach(p.vx, 0, f); p.vz = approach(p.vz, 0, f);
     } else {
       const a = (p.grounded ? 75 : 32) * DT;
@@ -112,8 +117,9 @@ const Shared3 = (() => {
     if (!stunned && !p.fell) {
       if (jp && !p.lj && p.grounded) { p.vy = JUMP_V * (1 - 0.12 * fat); p.grounded = false; ev |= 1; }
       if (pp && !p.lp && p.punchCd <= 0) {
-        p.punchCd = 0.42; p.punchT = 0.2;
-        p.vx += Math.sin(p.face) * 4; p.vz += Math.cos(p.face) * 4;
+        // The lunge punch: the spring glove launches you forward, live the whole way.
+        p.punchCd = 0.6; p.punchT = 0.24;
+        p.vx = Math.sin(p.face) * 15; p.vz = Math.cos(p.face) * 15;
         ev |= 2;
       }
       if (ss && !p.ls && p.spitCd <= 0 && p.carried >= 1) { p.spitCd = 0.32; p.carried -= 1; ev |= 4; }
@@ -148,13 +154,6 @@ const Shared3 = (() => {
         const k = (BANK_OBS + PR) / bd;
         p.x = b[0] + dx * k; p.z = b[1] + dz * k;
       }
-    }
-    d = Math.hypot(p.x, p.z);
-    if (d > WALL) {
-      const k = WALL / d;
-      p.x *= k; p.z *= k;
-      const nx = p.x / WALL, nz = p.z / WALL, out = p.vx * nx + p.vz * nz;
-      if (out > 0) { const bounce = stunned ? 1.6 : 1; p.vx -= out * nx * bounce; p.vz -= out * nz * bounce; }
     }
 
     const gnd = groundAt(L, p.x, p.z);
