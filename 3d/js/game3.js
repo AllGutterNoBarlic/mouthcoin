@@ -5,7 +5,7 @@
   const EV = Sim3.EV, IT = Sim3.ITEMS;
   const $ = (id) => document.getElementById(id);
   const CSS = V.CSS;
-  Net.setup({ id: 'mouthcoin3d', proto: 7, Room: Sim3.Room });
+  Net.setup({ id: 'mouthcoin3d', proto: 8, Room: Sim3.Room });
 
   const WORDS = ['POW!', 'BONK!', 'OOF!', 'YOINK!', 'SLAP!', 'WHAM!', 'RUDE!', 'THWACK!', 'BOING!', 'EAT IT!', 'SPLAT!', 'BAM!'];
   const EVN = {
@@ -391,11 +391,27 @@
       case 'g': {
         const p = pos3(a[2]);
         Sfx.chomp(); floatText('GOTCHA!', p[0], p[1] + 2.6, p[2], '#fff', 28, 0.9);
-        if (isMe(a[2])) banner('YOU GOT GRABBED!', 'MASH ANY BUTTON TO WRIGGLE FREE', '#ff4d5a', 1.8);
+        if (isMe(a[2])) banner('GRABBED! PRESS K NOW!', 'BITE BACK, OR MASH ANY BUTTON TO WRIGGLE FREE', '#ff4d5a', 1.6);
         if (isMe(a[1])) banner('GOT ONE!', 'WALK TO THE EDGE, LET GO OF CHOMP TO THROW', '#ffd23f', 1.8);
         break;
       }
-      case 'gx': { const p = pos3(a[1]); floatText('WRIGGLED FREE!', p[0], p[1] + 2.6, p[2], '#8dff7a', 24, 1); break; }
+      case 'gx': { const p = pos3(a[1]); floatText('WRIGGLED FREE!', p[0], p[1] + 2.6, p[2], '#8dff7a', 24, 1); if (isMe(a[1])) Sfx.box(); break; }
+      case 'rv': {
+        const p = pos3(a[1]);
+        Sfx.parry(); V.ring(p[0], p[1] + 1, p[2], 0x8dff7a, 3.4);
+        floatText('BITE BACK!', p[0], p[1] + 3, p[2], '#8dff7a', 36, 1.2);
+        if (isMe(a[1])) { banner('REVERSAL!', 'NOW YOU HAVE THEM. GO!', '#8dff7a', 1.8); say('reversal!'); }
+        if (isMe(a[2])) banner('THEY BIT BACK!', 'MASH TO WRIGGLE FREE', '#ff4d5a', 1.6);
+        pushFeed(nm(a[1]) + ' BIT BACK AT ' + nm(a[2]), CSS[a[1]]);
+        break;
+      }
+      case 'fp': {
+        const [, slot, x, y, z, cost] = a;
+        floatText('FLAP!', x, y + 2.4, z, '#ffd23f', 30, 0.9);
+        if (cost > 0) floatText('-$' + cost, x, y + 1.4, z, '#ff4d5a', 20, 1);
+        if (!isMe(slot)) Sfx.djump();
+        break;
+      }
       case 'th': {
         const [, by, to, x, y, z, drop] = a;
         Sfx.yeet(); floatText('YEET!', x, y + 2.2, z, '#ff7fd0', 40, 1); V.ring(x, y, z, 0xff7fd0, 3);
@@ -507,7 +523,7 @@
     frenzy = !!m.fz; flush = !!m.fl;
     const map = new Map();
     for (const a of m.p) {
-      const o = { x: a[1], y: a[2], z: a[3], face: a[4], fl: a[5], carried: a[6], bank: a[7], stars: a[8], rage: a[9] || 0, charge: a[10] || 0, upg: a[11] || 0, fenceT: a[12] || 0 };
+      const o = { x: a[1], y: a[2], z: a[3], face: a[4], fl: a[5], carried: a[6], bank: a[7], stars: a[8], rage: a[9] || 0, charge: a[10] || 0, upg: a[11] || 0, fenceT: a[12] || 0, mash: a[13] || 0 };
       map.set(a[0], o);
       const r = roster.get(a[0]);
       if (r) r.stars = o.stars;
@@ -555,7 +571,7 @@
     me.x = a[1]; me.y = a[2]; me.z = a[3]; me.vx = a[4]; me.vy = a[5]; me.vz = a[6]; me.face = a[7];
     me.grounded = !!a[8]; me.stun = a[9]; me.inv = a[10]; me.punchCd = a[11]; me.punchT = a[12]; me.spitCd = a[13];
     me.lj = !!a[14]; me.lp = !!a[15]; me.ls = !!a[16]; me.carried = a[17]; me.turbo = a[18]; me.fell = !!a[19];
-    me.charge = a[20]; me.charging = !!a[21]; me.chompT = a[22]; me.chompCd = a[23]; me.lc = !!a[24]; me.held = !!a[25]; me.holding = !!a[26]; me.pch = a[27];
+    me.charge = a[20]; me.charging = !!a[21]; me.chompT = a[22]; me.chompCd = a[23]; me.lc = !!a[24]; me.held = !!a[25]; me.holding = !!a[26]; me.pch = a[27]; me.flaps = a[28] == null ? 1 : a[28];
     while (pending.length && pending[0].s <= a[0]) pending.shift();
     const L = S.LEVELS[lv], e = env();
     e.rot = m.rot;
@@ -700,6 +716,7 @@
       if (ev & 32) Sfx.chomp();
       if (me.charging && (seq % 7 === 0)) Sfx.charge(me.charge);
       if (ev & 4) { Sfx.spit(1); V.spitAnim(mySlot); }
+      if (ev & 128) { Sfx.djump(); Sfx.spit(1); V.burst(me.x, me.y, me.z, 12, 0xffd23f, 4, -2, 0.5, 10); }
       if (ev & 8) V.burst(me.x, me.y + 0.1, me.z, 4, 0xe8dcc0, 2, 0.5, 0.25, 6);
       if (phase === 0 && intro <= 0) rot += S.LEVELS[lv].w * DT;
     } else if (!inGame) {
@@ -813,7 +830,8 @@
         const ctext = d.carried > 0 ? '$' + d.carried + (mult > 1 ? ' x' + mult : '') + (d.carried >= S.CAP ? ' FULL' : '') : '';
         if (c.textContent !== ctext) c.textContent = ctext;
         c.className = 'c' + (d.carried >= S.CAP ? ' full' : '');
-        const ntext = (d.fl & 262144 ? 'WANTED! ' : '') + nm(slot);
+        const held = latest.get(slot);
+        const ntext = (d.fl & 65536 ? 'MASH! ' + '\u25CF'.repeat(held ? held.mash || 0 : 0) + '\u25CB'.repeat(Math.max(0, Sim3.MASH_FREE - (held ? held.mash || 0 : 0))) + ' ' : '') + (d.fl & 262144 ? 'WANTED! ' : '') + nm(slot);
         if (n.textContent !== ntext) n.textContent = ntext;
         n.style.color = d.fl & 262144 ? '#ff4d5a' : slot === mySlot ? '#fff' : CSS[slot];
       }
@@ -939,7 +957,8 @@
       else if (carried > 0 && !atOwn && carried < S.CAP) { const nx = carried >= 100 ? [150, 2.5] : carried >= 50 ? [100, 2] : [50, 1.5]; hint = (bm > 1 ? 'BANK NOW FOR <b>x' + bm + '</b>, OR ' : '') + 'GET TO $' + nx[0] + ' FOR <b>x' + nx[1] + '</b>'; }
       else if (carried >= S.CAP && !atOwn) hint = 'FULL MOUTH = <b>x2.5</b>. GET HOME ALIVE.';
       else if (me.holding) hint = 'WALK THEM TO THE EDGE. <b>LET GO OF K</b> TO THROW';
-      else if (me.held) hint = '<b>MASH ANY BUTTON</b> TO WRIGGLE FREE!';
+      else if (me.held) hint = '<b>MASH ANY BUTTON</b> TO WRIGGLE FREE! ' + '&#9679;'.repeat(mine ? mine.mash || 0 : 0) + '&#9675;'.repeat(Math.max(0, Sim3.MASH_FREE - (mine ? mine.mash || 0 : 0)));
+      else if (!me.grounded && me.flaps > 0 && me.y > -3.5 && S.groundAt(S.LEVELS[lv], me.x, me.z, mo) === -Infinity) hint = '<b>PRESS SPACE TO FLAP BACK!</b> (COSTS A QUARTER OF YOUR MOUTH)';
       else if (me.charging) hint = 'CHARGING... <b>LET GO OF J</b> TO SWING';
       else if (hintT > 0) hint = '<b>J</b> PUNCH (HOLD TO CHARGE) &nbsp; <b>K</b> CHOMP: BLOCK / GRAB &nbsp; <b>I</b> SPIT &nbsp; <b>HOLD L</b> SUCK &nbsp; <b>T</b> TAUNT';
     }

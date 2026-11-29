@@ -88,14 +88,14 @@ const Shared3 = (() => {
       x: sp[0], y: 0, z: sp[1], vx: 0, vy: 0, vz: 0, face: Math.atan2(-sp[0], -sp[1]), grounded: true,
       stun: 0, inv: 0, punchCd: 0, punchT: 0, spitCd: 0, lj: false, lp: false, ls: false,
       carried: 0, turbo: 0, fell: false, suck: false, slot, team: -1,
-      charge: 0, charging: false, pch: 0, chompT: 0, chompCd: 0, lc: false, held: false, holding: false,
+      charge: 0, charging: false, pch: 0, chompT: 0, chompCd: 0, lc: false, held: false, holding: false, flaps: 1,
     };
   }
 
   // env: { lv, rot, grav, flush, fence, tm, tilt, mo }
   //   fence: bitmask of pigs with a fence up; tm: team of each slot (or null);
   //   tilt: [x, z] seesaw slope; mo: Big Mouth openness
-  // Returns event bits: 1 jumped, 2 punched, 4 spat, 8 landed, 16 fell, 32 chomped, 64 let go of a chomp.
+  // Returns event bits: 1 jumped, 2 punched, 4 spat, 8 landed, 16 fell, 32 chomped, 64 let go of a chomp, 128 panic flap.
   function stepPlayer(p, inp, env) {
     // Being carried in someone's teeth: the host moves you. Nothing to simulate.
     if (p.held) { p.lj = (inp & JUMP) !== 0; p.lp = (inp & PUNCH) !== 0; p.ls = (inp & SPIT) !== 0; p.lc = (inp & CHOMP) !== 0; p.charging = false; p.charge = 0; return 0; }
@@ -126,7 +126,7 @@ const Shared3 = (() => {
     const fat = Math.min(1, p.carried / CAP);
     let sp = p.turbo > 0 ? RUN * 1.55 : RUN * (1 - 0.42 * fat);
     if (p.charging) sp *= 0.45;   // winding up a haymaker
-    if (p.holding) sp *= 0.65;    // someone is in your mouth
+    if (p.holding) sp *= 0.55;    // someone is in your mouth
     if (stunned) {
       const f = (p.grounded ? 16 : 3) * DT;
       p.vx = approach(p.vx, 0, f); p.vz = approach(p.vz, 0, f);
@@ -134,12 +134,22 @@ const Shared3 = (() => {
       // Mid-lunge: you're committed. Glide with a little drag, no steering.
       const f = 20 * DT;
       p.vx = approach(p.vx, 0, f); p.vz = approach(p.vz, 0, f);
+    } else if (!p.grounded && !mx && !mz) {
+      // In the air with no input: keep your momentum (so a panic flap carries you home)
     } else {
       const a = (p.grounded ? 75 : 32) * DT;
       p.vx = approach(p.vx, mx * sp, a); p.vz = approach(p.vz, mz * sp, a);
     }
 
     const jp = (inp & JUMP) !== 0, pp = (inp & PUNCH) !== 0, ss = (inp & SPIT) !== 0, cc = (inp & CHOMP) !== 0;
+    // Panic flap: off the edge or over a hole, JUMP once to flap back toward safety.
+    // Works even while stunned. (The host charges a quarter of your mouth for it.)
+    if (jp && !p.lj && p.flaps > 0 && !p.fell && !p.grounded && p.y > -3.5 && groundAt(L, p.x, p.z, env.mo) === -Infinity) {
+      const d = Math.hypot(p.x, p.z) || 1, dir = d > R ? -1 : 1;
+      p.flaps = 0; p.stun = 0; p.vy = 12.5;
+      p.vx += p.x / d * 13 * dir; p.vz += p.z / d * 13 * dir; // fights your momentum: saves light hits, not haymakers
+      ev |= 128;
+    }
     if (!stunned && !p.fell) {
       if (jp && !p.lj && p.grounded) { p.vy = JUMP_V * (1 - 0.12 * fat); p.grounded = false; ev |= 1; }
       // Punch: press to start winding up, release to lunge. A quick tap is a jab;
@@ -203,6 +213,7 @@ const Shared3 = (() => {
     p.grounded = false;
     if (p.vy <= 0 && p.y <= gnd && prevY >= gnd - 0.35) { p.y = gnd; p.vy = 0; p.grounded = true; }
     if (!wasGrounded && p.grounded) ev |= 8;
+    if (p.grounded) p.flaps = 1;
     if (p.y < -5 && !p.fell) { p.fell = true; ev |= 16; }
     return ev;
   }

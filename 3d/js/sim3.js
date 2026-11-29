@@ -21,7 +21,9 @@ const Sim3 = (() => {
   // Pig upgrades, bought with banked money while standing at your pig (keys 1-3).
   const UPG = { 1: { name: 'SPIKES', cost: 120 }, 2: { name: 'FENCE', cost: 180 }, 3: { name: 'CANNON', cost: 250 } };
   const FENCE_TIME = 20;
-  const HOLD_MAX = 2.2; // seconds you can carry someone in your teeth
+  const HOLD_MAX = 1.7;  // seconds you can carry someone before they slip free
+  const MASH_FREE = 5;  // button presses to wriggle out
+  const GRAB_IMMUNE = 150; // ticks you can't be grabbed again after a grab ends
 
   function cleanName(n) {
     const s = String(n || '').toUpperCase().replace(/[^A-Z0-9 !?._-]/g, '').trim().slice(0, 10);
@@ -484,8 +486,11 @@ const Sim3 = (() => {
     stepPlayer(pl, bits, env) {
       // Someone in your teeth mashing buttons wriggles free faster.
       if (pl.s.held && (bits & ~pl.prevBits & (S.JUMP | S.PUNCH | S.SPIT | S.CHOMP | S.SUCK))) pl.mash++;
+      // Bite back: chomp right as you're grabbed to reverse it.
+      if (pl.s.held && (bits & S.CHOMP) && !(pl.prevBits & S.CHOMP) && this.tick - pl.grabbedAt < 26) this.reversal(pl);
       pl.prevBits = bits;
       const ev = S.stepPlayer(pl.s, bits, env);
+      if (ev & 128) this.flapped(pl);
       if (ev & 2) { pl.punchHits = new Set(); pl.punchHome = S.atHome(pl.s, pl.slot, this.rot); pl.punchPow = pl.s.pch; }
       if (pl.s.punchT > 0 && pl.punchHits) this.punchCheck(pl);
       if (ev & 4) this.spit(pl);
@@ -580,11 +585,11 @@ const Sim3 = (() => {
       const p = pl.s;
       if (p.holding || p.held) return;
       const fx = Math.sin(p.face), fz = Math.cos(p.face), gx = p.x + fx * 1.1, gz = p.z + fz * 1.1;
-      let best = null, bd = 1.7;
+      let best = null, bd = 1.5;
       for (const o of this.players.values()) {
         if (o === pl) continue;
         const q = o.s;
-        if (q.fell || q.held || q.holding || q.inv > 0 || q.punchT > 0 || Math.abs(q.y - p.y) > 1.4) continue;
+        if (q.fell || q.held || q.holding || q.inv > 0 || q.punchT > 0 || Math.abs(q.y - p.y) > 1.4 || (o.grabImmune || 0) > this.tick) continue;
         if (this.mg && this.mg.holder === o.slot) continue; // you can't carry the star-holder off
         const d = Math.hypot(q.x - gx, q.z - gz);
         if (d < bd) { bd = d; best = o; }
@@ -592,7 +597,7 @@ const Sim3 = (() => {
       if (!best) return;
       const q = best.s;
       q.held = true; q.charging = false; q.charge = 0; q.suck = false; q.vx = q.vy = q.vz = 0;
-      best.heldBy = pl.slot; best.mash = 0;
+      best.heldBy = pl.slot; best.mash = 0; best.grabbedAt = this.tick;
       p.holding = true; pl.holdee = best.slot; pl.holdT = 0;
       p.chompT = 0;
       best.hitBy = pl.slot; best.hitAt = this.tick;
@@ -610,9 +615,12 @@ const Sim3 = (() => {
         q.x = p.x + fx * 1.2; q.z = p.z + fz * 1.2; q.y = p.y + 0.55; q.vx = q.vy = q.vz = 0;
         q.face = p.face + Math.PI; q.grounded = false;
         if (p.stun > 0 || p.fell) { this.releaseHolds(pl); continue; }
-        if (o.mash >= 7 || pl.holdT >= HOLD_MAX) {
-          if (o.mash >= 7) { this.releaseHolds(pl); q.vx = fx * 4; q.vz = fz * 4; q.vy = 5; this.out.fx.push(['gx', o.slot, pl.slot]); }
-          else this.throwHeld(pl);
+        // Wriggled out, or the grabber ran out of time before reaching the edge: slip free.
+        if (o.mash >= MASH_FREE || pl.holdT >= HOLD_MAX) {
+          this.releaseHolds(pl);
+          q.vx = -fx * 3; q.vz = -fz * 3; q.vy = 5; q.inv = Math.max(q.inv, 0.6);
+          p.stun = Math.max(p.stun, o.mash >= MASH_FREE ? 0.5 : 0.2);
+          this.out.fx.push(['gx', o.slot, pl.slot]);
         }
       }
     }
@@ -624,7 +632,7 @@ const Sim3 = (() => {
       p.holding = false; pl.holdee = -1;
       if (!o || !o.s.held) return;
       const q = o.s, fx = Math.sin(p.face), fz = Math.cos(p.face);
-      q.held = false; o.heldBy = -1;
+      q.held = false; o.heldBy = -1; o.grabImmune = this.tick + GRAB_IMMUNE;
       const drop = this.phase === 0 && !this.mate(pl, o) ? Math.ceil(q.carried * 0.25) : 0;
       q.carried -= drop; o.st.lost += drop;
       q.vx = fx * 17 + p.vx * 0.5; q.vz = fz * 17 + p.vz * 0.5; q.vy = 7; q.stun = 0.8; q.inv = 0.6; q.grounded = false;
@@ -639,7 +647,7 @@ const Sim3 = (() => {
     releaseHolds(pl) {
       if (pl.s.holding) {
         const o = this.players.get(pl.holdee);
-        if (o && o.s.held) { o.s.held = false; o.heldBy = -1; o.s.stun = Math.max(o.s.stun, 0.3); }
+        if (o && o.s.held) { o.s.held = false; o.heldBy = -1; o.s.stun = Math.max(o.s.stun, 0.3); o.grabImmune = this.tick + GRAB_IMMUNE; }
         pl.s.holding = false; pl.holdee = -1;
       }
       if (pl.s.held) {
@@ -647,6 +655,27 @@ const Sim3 = (() => {
         if (g) { g.s.holding = false; g.holdee = -1; }
         pl.s.held = false; pl.heldBy = -1;
       }
+    }
+
+    // Bite back: the victim flips the grab and now holds the grabber.
+    reversal(v) {
+      const g = this.players.get(v.heldBy);
+      if (!g) return;
+      g.s.holding = false; g.holdee = -1;
+      v.s.held = false; v.heldBy = -1;
+      g.s.held = true; g.s.charging = false; g.s.charge = 0; g.s.vx = g.s.vy = g.s.vz = 0;
+      g.heldBy = v.slot; g.mash = 0; g.grabbedAt = -1e9; // no reversing a reversal
+      v.s.holding = true; v.holdee = g.slot; v.holdT = 0; v.s.face = g.s.face + Math.PI;
+      g.hitBy = v.slot; g.hitAt = this.tick;
+      this.out.fx.push(['rv', v.slot, g.slot]);
+    }
+
+    // Panic flap: spit a quarter of your mouth out to fly back toward safety.
+    flapped(pl) {
+      const p = pl.s, cost = Math.ceil(p.carried * 0.25);
+      p.carried -= cost; pl.st.lost += cost;
+      if (cost > 0) this.burst(p.x, p.y, p.z, cost, -p.vx / 10, -p.vz / 10, 0.6);
+      this.out.fx.push(['fp', pl.slot, r2(p.x), r2(p.y), r2(p.z), cost]);
     }
 
     buy(pl, u) {
@@ -952,7 +981,8 @@ const Sim3 = (() => {
     botThink(pl) {
       const p = pl.s, ai = pl.ai, L = S.LEVELS[this.lv];
       if (this.phase === 3) return this.botStar(pl);
-      if (p.held) return (this.tick % 9 === 0) ? S.JUMP : 0; // wriggle
+      if (p.held) return (this.tick - pl.grabbedAt < 20 && Math.random() < 0.05) ? S.CHOMP : (this.tick % 7 === 0) ? S.JUMP : 0; // wriggle / bite back
+      if (!p.grounded && p.y > -3 && S.groundAt(L, p.x, p.z, this.mouth.mo) === -Infinity && p.flaps > 0 && Math.random() < 0.05) return S.JUMP;
       let bits = 0;
       // Carrying someone: walk them to the nearest edge and spit them off.
       if (p.holding) {
@@ -1139,7 +1169,7 @@ const Sim3 = (() => {
           (pl.mega > 0 ? 1024 : 0) | (p.turbo > 0 ? 2048 : 0) | (pl.rage >= 3 ? 4096 : 0) | (S.atHome(p, pl.slot, this.rot) ? 8192 : 0) |
           (p.charging ? 16384 : 0) | (p.chompT > 0 ? 32768 : 0) | (p.held ? 65536 : 0) | (p.holding ? 131072 : 0) | (want === pl ? 262144 : 0) | (this.mg && this.mg.holder === pl.slot ? 524288 : 0);
         const upg = pl.upg | (pl.fenceT > 0 ? 2 : 0);
-        ps.push([pl.slot, r2(p.x), r2(p.y), r2(p.z), r2(p.face), fl, p.carried, pl.bank, pl.stars, pl.rage, r2(p.charge), upg, pl.fenceT > 0 ? r2(pl.fenceT) : 0]);
+        ps.push([pl.slot, r2(p.x), r2(p.y), r2(p.z), r2(p.face), fl, p.carried, pl.bank, pl.stars, pl.rage, r2(p.charge), upg, pl.fenceT > 0 ? r2(pl.fenceT) : 0, p.held ? pl.mash : 0]);
       }
       const out = this.out;
       this.out = { sp: [], rm: [], fx: [] };
@@ -1157,7 +1187,7 @@ const Sim3 = (() => {
         const p = pl.s;
         base.me = [pl.ack, p.x, p.y, p.z, p.vx, p.vy, p.vz, p.face, p.grounded ? 1 : 0, p.stun, p.inv, p.punchCd, p.punchT, p.spitCd,
           p.lj ? 1 : 0, p.lp ? 1 : 0, p.ls ? 1 : 0, p.carried, p.turbo, p.fell ? 1 : 0,
-          p.charge, p.charging ? 1 : 0, p.chompT, p.chompCd, p.lc ? 1 : 0, p.held ? 1 : 0, p.holding ? 1 : 0, p.pch];
+          p.charge, p.charging ? 1 : 0, p.chompT, p.chompCd, p.lc ? 1 : 0, p.held ? 1 : 0, p.holding ? 1 : 0, p.pch, p.flaps];
         pl.conn.send(Object.assign({}, base));
       }
     }
@@ -1171,5 +1201,5 @@ const Sim3 = (() => {
     }
   }
 
-  return { Room, ROUND_TIME, EV, ITEMS, UPG, ROUNDS, setTeams: (on) => { pendingTeams = !!on; } };
+  return { Room, ROUND_TIME, EV, ITEMS, UPG, ROUNDS, MASH_FREE, setTeams: (on) => { pendingTeams = !!on; } };
 })();
